@@ -1,0 +1,5 @@
+<!-- White rounded card; the widget code colours it (light / dark / accent). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FFFFFFFF"/>
+    <corners android:radius="28dp"/>
+</shape>

@@ -1,0 +1,5 @@
+<!-- Orange square with a music note: shown in the widget picker preview. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/widget_art_bg" />
+    <item android:drawable="@drawable/w_note" android:top="12dp" android:bottom="12dp" android:left="12dp" android:right="12dp" />
+</layer-list>

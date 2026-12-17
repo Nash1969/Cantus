@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Cantus</string>
+    <string name="widget_large_desc">Cover, song and buttons</string>
+    <string name="widget_small_desc">Song and play / pause</string>
+</resources>
