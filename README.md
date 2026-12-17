@@ -1,5 +1,12 @@
 # Cantus
 
+## Download APK
+
+[Download Cantus 1.0.0 Preview](https://github.com/Nash1969/Cantus/releases/download/v1.0.0-preview/Cantus-v1.0.0-preview.apk)
+
+This preview is debug-signed for testing. Requires Android 8.0 or newer. Enable installation from your browser or file manager if Android asks.
+
+
 A local music player for Android: Kotlin + Jetpack Compose + Media3.
 
 ## What works in v0.1
