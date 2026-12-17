@@ -17,6 +17,27 @@
 
 Cantus is a personal Android music player for songs stored on your device. Browse your library, play music in the background, and make your collection your own.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/home.webp" width="24%" alt="Home screen with songs and mini player">
+  <img src="docs/screenshots/now-playing.webp" width="24%" alt="Now Playing screen with album artwork and playback controls">
+  <img src="docs/screenshots/albums.webp" width="24%" alt="Discography album grid">
+  <img src="docs/screenshots/library.webp" width="24%" alt="Library folders and storage overview">
+</p>
+
+<p align="center"><sub>Home · Now Playing · Discography · Library storage</sub></p>
+
+Screenshots show the Android app using original demo tracks and artwork.
+
+## What makes Cantus different?
+
+- **Library cleanup you control.** Merge or separate artist names, move songs between albums, and undo your corrections from Your corrections.
+- **Discography for your own collection.** Browse artists and albums from your files, with tools to correct album grouping and distinguish movie albums from compilations.
+- **Artwork you can personalize.** Choose a picture for a song, album or artist, adjust its framing, and use pictures shared from other apps.
+- **A closer look at your library.** See storage usage, inspect audio details, find duplicates, and export detailed library reports.
+- **Optional online assistance.** Look up song information and lyrics, or search for artwork when you choose. Source health and Wi-Fi-only settings help you manage online requests.
+
 ## Features
 
 | Library | Playback |
