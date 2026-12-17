@@ -1,61 +1,68 @@
-# Cantus
+<p align="center">
+  <img src="docs/assets/cantus-banner.svg" alt="Cantus — your local music player" width="100%">
+</p>
 
-## Download APK
+<p align="center">
+  <a href="https://github.com/Nash1969/Cantus/releases/tag/v1.0.0-preview"><img src="https://img.shields.io/badge/Version-1.0.0%20Preview-8063c6?style=for-the-badge" alt="Version 1.0.0 Preview"></a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B-237d70?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0+">
+  <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-6650a4?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin and Jetpack Compose">
+</p>
 
-[Download Cantus 1.0.0 Preview](https://github.com/Nash1969/Cantus/releases/download/v1.0.0-preview/Cantus-v1.0.0-preview.apk)
+<p align="center">
+  <a href="https://github.com/Nash1969/Cantus/releases/download/v1.0.0-preview/Cantus-v1.0.0-preview.apk"><img src="https://img.shields.io/badge/Download%20APK-Preview-7255b4?style=for-the-badge" alt="Download preview APK"></a>
+  &nbsp; <a href="https://github.com/Nash1969/Cantus/releases">All releases</a>
+</p>
 
-This preview is debug-signed for testing. Requires Android 8.0 or newer. Enable installation from your browser or file manager if Android asks.
+## About
 
+Cantus is a personal Android music player for songs stored on your device. Browse your library, play music in the background, and make your collection your own.
 
-A local music player for Android: Kotlin + Jetpack Compose + Media3.
+## Features
 
-## What works in v0.1
-- Scans every song on the phone (skips ringtones and clips under 30 s)
-- Library tabs: **Songs, Albums, Artists, Folders**, with album/artist/folder pages
-- Search across titles, artists and albums
-- Background playback with notification, lock-screen and Bluetooth/headphone controls
-- Pauses for phone calls and when headphones are unplugged
-- Mini player plus a full **Now Playing** screen: seek bar, shuffle, repeat (all / one)
-- Material You colors from your wallpaper (Android 12+), dark mode
+| Library | Playback |
+| --- | --- |
+| Browse songs, albums, artists and folders | Background playback and media controls |
+| Search, playlists and favorites | Shuffle, repeat, queue and sleep timer |
+| Edit library grouping and choose artwork | Equalizer and Now Playing screen |
+| View song details and lyrics | Home-screen player widgets |
 
-## Run it
-1. Install the latest **Android Studio**.
-2. Unzip this folder, then in Android Studio choose **File › Open** and select the `Cantus` folder.
-3. Wait for Gradle sync to finish (the first sync downloads a lot). If Android Studio
-   offers to upgrade the Android Gradle Plugin, you can accept.
-4. On your phone, turn on **Developer options › USB debugging** and plug it in.
-5. Press **Run ▶**. Allow the "Music and audio" and notification permissions when Cantus asks.
+### Privacy by design
 
-## Share with friends
-1. **Build › Generate Signed App Bundle / APK › APK**, then create a new keystore.
-   **Back up that `.jks` file and its passwords.** Every future update must use the same key.
-2. Choose the `release` build. The APK ends up in `app/release/app-release.apk`.
-3. Send it (GitHub Releases + Obtainium, WhatsApp or Drive). Friends need to allow
-   "Install unknown apps" once.
-4. For each new version, raise `versionCode` (and `versionName`) in `app/build.gradle.kts`.
+Music and library settings stay on your device. Optional online lookups for song information, lyrics and artwork use the sources you enable or search. Wi-Fi-only mode can restrict those requests.
 
-## Project layout
-```
-app/src/main/java/com/cantus/player/
-├── MainActivity.kt              entry point
-├── data/
-│   ├── Models.kt                Song / Album / Artist / Folder + helpers
-│   └── MusicRepository.kt       MediaStore scanner
-├── playback/
-│   ├── PlaybackService.kt       ExoPlayer + MediaSession (runs in the background)
-│   └── PlayerController.kt      UI's remote control, exposes PlayerUiState
-└── ui/
-    ├── CantusApp.kt             permissions, top bar, tabs, detail pages
-    ├── PlayerViews.kt           mini player + Now Playing
-    ├── Components.kt            artwork, song rows
-    ├── MainViewModel.kt         library state + search
-    └── theme/Theme.kt           colors
+## Install
+
+1. [Download the preview APK](https://github.com/Nash1969/Cantus/releases/download/v1.0.0-preview/Cantus-v1.0.0-preview.apk) on your Android device.
+2. Open the file and allow installation from your browser or file manager if prompted.
+3. Open Cantus and grant music access to scan your library.
+
+**Requirements:** Android 8.0 or newer. The preview is debug-signed for testing. A future APK signed with a different key cannot update this installation in place.
+
+## Build from source
+
+Open the project in Android Studio, install Android SDK 35, and sync Gradle. From the project folder you can also run
+
+```powershell
+.\gradlew.bat assembleDebug
+.\gradlew.bat testDebugUnitTest
 ```
 
-## Next on the roadmap
-- Playlists and favorites (Room database)
-- Queue screen (view, reorder, remove)
-- Sleep timer, playback speed
-- Equalizer, gapless/crossfade settings
-- Synced lyrics (.lrc)
-- Album-art colors on the Now Playing screen, home-screen widget
+The debug APK is generated in `app/build/outputs/apk/debug/`.
+
+## Project structure
+
+```text
+app/src/main/kotlin/com/cantus/player/
+├── data/       Library scanning, tags, artwork and local storage
+├── playback/   Media3 service and player controller
+├── ui/         Compose screens, navigation and themes
+├── widget/     Home-screen player widgets
+└── sharing/    Picture import from other apps
+```
+
+Built with Kotlin, Jetpack Compose, Media3, MediaStore, TagLib and Coil.
+
+<p align="center">
+  <a href="https://github.com/Nash1969/Cantus/issues">Report an issue</a> ·
+  <a href="https://github.com/Nash1969/Cantus/releases">Browse releases</a>
+</p>

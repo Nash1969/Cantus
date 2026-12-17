@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="300" viewBox="0 0 1000 300" role="img" aria-label="Cantus music player">
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#171326"/><stop offset=".55" stop-color="#292044"/><stop offset="1" stop-color="#123c40"/></linearGradient>
+    <linearGradient id="accent"><stop stop-color="#c2a4ff"/><stop offset="1" stop-color="#74e8ce"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#8e65de" stop-opacity=".32"/><stop offset="1" stop-color="#8e65de" stop-opacity="0"/></radialGradient>
+    <clipPath id="clip"><rect width="1000" height="300" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect width="1000" height="300" fill="url(#bg)"/>
+    <ellipse cx="330" cy="130" rx="350" ry="240" fill="url(#glow)"/>
+    <g fill="none" stroke="#bda5ef" stroke-opacity=".12">
+      <circle cx="815" cy="150" r="110"/><circle cx="815" cy="150" r="125"/><circle cx="815" cy="150" r="140"/><circle cx="815" cy="150" r="155"/><circle cx="815" cy="150" r="170"/><circle cx="815" cy="150" r="185"/><circle cx="815" cy="150" r="200"/>
+    </g>
+    <circle cx="815" cy="150" r="96" fill="#201b32" stroke="#bca5f4" stroke-width="2"/>
+    <g fill="none" stroke="url(#accent)" stroke-width="2" opacity=".65">
+      <circle cx="815" cy="150" r="83"/><circle cx="815" cy="150" r="72"/><circle cx="815" cy="150" r="61"/>
+    </g>
+    <circle cx="815" cy="150" r="42" fill="url(#accent)"/>
+    <circle cx="815" cy="150" r="10" fill="#252038"/>
+    <text x="76" y="140" fill="#f4efff" font-family="Segoe UI,Arial,sans-serif" font-size="76" font-weight="700" letter-spacing="-3">Cantus</text>
+    <text x="80" y="186" fill="#d5cce8" font-family="Segoe UI,Arial,sans-serif" font-size="23">Your local music, beautifully organized.</text>
+    <g stroke="url(#accent)" stroke-width="5" stroke-linecap="round">
+      <path d="M82 230v9 M95 223v23 M108 215v39 M121 222v25 M134 211v47 M147 219v31 M160 226v17 M173 220v29 M186 226v17 M199 230v9"/>
+    </g>
+  </g>
+</svg>
