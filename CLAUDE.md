@@ -60,6 +60,8 @@ Saved data stays in cantus.json (no Room). New fields are added with defaults so
 - `.github/workflows/release.yml` publishes only on a pushed tag v*.*.*, after unit tests, a version newer than every release,
   and signing with secrets CANTUS_KEYSTORE_BASE64 / CANTUS_KEYSTORE_PASSWORD / CANTUS_KEY_ALIAS / CANTUS_KEY_PASSWORD. It uploads the
   APK, its .sha256 and update.json. Release notes: docs/release-notes/vX.Y.Z.md. A tag with a dash is a preview.
+- Signing key (owner decided 21 Dec 2026): this PC's ~/.android/debug.keystore (alias androiddebugkey, passwords "android",
+  cert SHA-256 C6:6F:83:E8…94:B8:9A). Losing that file means no more in-place updates — keep a copy.
 - Every update must be signed with the SAME key as the installed app (the v1.0.0-preview on GitHub is debug-signed with this PC's
   ~/.android/debug.keystore). Never commit a keystore or password.
 - The app checks the public Releases API (no token), at most every 12 h automatically, and never installs silently.
@@ -102,6 +104,6 @@ Saved data stays in cantus.json (no Room). New fields are added with defaults so
 
 ## To do
 - Dec 21 2026 fix round: done on branch fix/2026-12-21-device-round (report: reports/2026-12-21-device-fix-round.md).
-  Open: the signing key for GitHub releases (owner's choice), physical-phone testing.
+  Open: physical-phone testing; add the 4 signing secrets on GitHub (owner does this).
 - MusicBrainz contact for the User-Agent (`MusicBrainz.CONTACT`) — the owner will decide.
 - "Up next in notification" (designed, not built yet).
