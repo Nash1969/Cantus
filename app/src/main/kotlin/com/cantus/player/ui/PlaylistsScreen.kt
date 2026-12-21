@@ -161,6 +161,9 @@ fun PlaylistPage(vm: MainViewModel, nav: AppNav, r: Route.PlaylistPage) {
         else -> user!!.songIds.mapNotNull { lib.byId[it] }
     }
     val title = user?.name ?: r.kind.title
+    // Recently Added keeps only the last 30 days, but when it has played through, music carries on with the rest of
+    // All songs (repeat off). That happens in the play queue only; this list doesn't change.
+    val then = if (r.kind == PlaylistKind.RECENT) lib.songs else emptyList()
     val sub = when (r.kind) {
         PlaylistKind.MOST -> "Your top songs • by play count"
         PlaylistKind.LEAST -> "Never played first"
@@ -185,6 +188,9 @@ fun PlaylistPage(vm: MainViewModel, nav: AppNav, r: Route.PlaylistPage) {
     val headerItems = 2 // header + order chips
     val first = remember(shown) { DiscoFilters.firstIndex(shown.map { it.title }) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val newIds = remember(data.newSongs) { com.cantus.player.data.NewSongs.current(data.newSongs, System.currentTimeMillis()) }
+    val selKeys = remember(shown) { shown.map { it.id.toString() } }
+    val sel = rememberSelection(nav, "playlist:$page", SelectKind.SONGS, selKeys, title, playlistId = user?.id) { k -> shown.filter { it.id.toString() in k } }
     SubPage(title, onBack = { nav.back() }, background = { if (bg != null) PageBackdrop(bgModels, bg) }, listState = listState,
         listOverlay = {
             if (az && shown.size > 20) AlphabetIndex(first, shown.getOrNull((listState.firstVisibleItemIndex - headerItems).coerceAtLeast(0))?.let { DiscoFilters.letterOf(it.title) },
@@ -204,7 +210,7 @@ fun PlaylistPage(vm: MainViewModel, nav: AppNav, r: Route.PlaylistPage) {
             DetailHeader(
                 art = { Artwork(songArtModels(songs.firstOrNull()), title, 120.dp, corner = 16.dp, icon = icon) },
                 title = title, lines = listOf(sub),
-            ) { PlayShuffle({ vm.player.play(songs, 0, title) }, { vm.player.play(songs, 0, title, shuffle = true) }) }
+            ) { PlayShuffle({ vm.player.play(songs, 0, title, then = then) }, { vm.player.play(songs, 0, title, shuffle = true, then = then) }) }
         }
         item {
             if (songs.size > 1) Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -227,9 +233,11 @@ fun PlaylistPage(vm: MainViewModel, nav: AppNav, r: Route.PlaylistPage) {
                     song, playing = song.id == player.currentId, showBadge = data.settings.showBadges,
                     artOverlay = { if (r.kind == PlaylistKind.MOST || r.kind == PlaylistKind.LEAST) CornerCount(count) },
                     trailing = if (r.kind == PlaylistKind.RECENT) ({ Text(dayLabel(song.dateAddedSec), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant) }) else null,
-                    onLongClick = { nav.sheet = Sheet.SongOptions(song.id, user?.id) },
+                    isNew = song.id in newIds,
+                    selected = if (sel.active) song.id.toString() in sel else null,
+                    onLongClick = { sel.toggle(song.id.toString()) }, onMenu = { nav.sheet = Sheet.SongOptions(song.id, user?.id) },
                     modifier = if (az && shown.size > 20) Modifier.padding(end = 24.dp) else Modifier,
-                ) { vm.player.play(shown, i, title) }
+                ) { if (sel.active) sel.toggle(song.id.toString()) else vm.player.play(shown, i, title, then = then) }
             }
         }
     }
@@ -260,6 +268,7 @@ private fun GemsPage(vm: MainViewModel, nav: AppNav) {
                 s, subtitle = "${g.label} • ${formatDuration(g.startMs)} – ${formatDuration(g.endMs)}", showBadge = false,
                 trailing = {
                     Text(formatDuration(g.endMs - g.startMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton(onClick = { nav.sheet = Sheet.SaveGem(g.id) }) { Icon(Icons.Filled.Edit, "Edit gem", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                     IconButton(onClick = { vm.deleteGem(g.id) }) { Icon(Icons.Filled.Delete, "Delete gem", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 },
             ) { vm.player.playGems(gems, i) }

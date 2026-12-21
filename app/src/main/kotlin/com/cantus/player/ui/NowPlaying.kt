@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +48,9 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material.icons.filled.SettingsBackupRestore
+import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.HideImage
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreVert
@@ -148,6 +152,7 @@ fun qualityLine(song: Song, tags: SongTags?): String {
 }
 
 /** 6.1 · Now Playing. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun NowPlayingScreen(vm: MainViewModel, nav: AppNav) {
     val player by vm.player.state.collectAsStateWithLifecycle()
@@ -166,16 +171,20 @@ fun NowPlayingScreen(vm: MainViewModel, nav: AppNav) {
 
     // Album-art colours behind the player.
     val artModels = songArtModels(song)
-    // Now Playing look (More → Appearance): Classic, Immersive, Blurred, Gradient, Custom or Plain.
-    // A song can have its own background (Share → Cantus, or Background in the picture viewer).
-    // It shows behind Now Playing for that song in every look except Plain.
+    // What the player shows — one at a time, never the artwork on top of a background (Dec 21 fix):
+    //  ARTWORK    the song's artwork, in your look (Classic, Immersive, Blurred, Gradient);
+    //  BACKGROUND the song's own background picture, full screen, no artwork square;
+    //  MINIMAL    neither: theme colours and the controls.
+    // Each song can have its own choice (player ⋮ → Player look); else More → Appearance → Full player.
     val artNow = rememberArtwork()
     val songPage = "song:${song.id}"
     val songBg = remember(artNow, songPage, data.backgrounds[songPage]) { com.cantus.player.data.ArtResolver.background(artNow, songPage, data.backgrounds[songPage]?.source ?: "custom", emptyList()) }
-    val look = if (songBg.isNotEmpty() && data.settings.playerLook != "Plain") "Custom" else data.settings.playerLook
+    val visual = playerVisualFor(data, song.id, songBg.isNotEmpty())
+    val look = when (visual) { com.cantus.player.data.PlayerVisual.BACKGROUND -> "Custom"; com.cantus.player.data.PlayerVisual.MINIMAL -> "Plain"; else -> data.settings.playerLook }
+    val showArt = visual == com.cantus.player.data.PlayerVisual.ARTWORK
     val tint by produceState(Color.Transparent, artModels, data.settings.albumArtColors, look) {
         value = Color.Transparent
-        if (look == "Plain" || (!data.settings.albumArtColors && look != "Gradient")) return@produceState
+        if (look == "Plain" || look == "Custom" || (!data.settings.albumArtColors && look != "Gradient")) return@produceState
         val uri = artModels.firstOrNull() ?: return@produceState
         val r = context.imageLoader.execute(ImageRequest.Builder(context).data(uri).allowHardware(false).size(128).build())
         val bmp = (r as? SuccessResult)?.drawable?.let { (it as? android.graphics.drawable.BitmapDrawable)?.bitmap } ?: return@produceState
@@ -183,13 +192,16 @@ fun NowPlayingScreen(vm: MainViewModel, nav: AppNav) {
         value = Color(p.getVibrantColor(p.getDominantColor(0))).copy(alpha = 0.55f)
     }
 
+    // Keyed by song: the next song's own look shows at once, without the last song's picture fading through.
+    androidx.compose.runtime.key(song.id) {
     PlayerLookBox(vm, look, artModels, tint, songBg, songPage) {
     val top = if (tint == Color.Transparent) MaterialTheme.colorScheme.surfaceContainer else tint
     Column(
         Modifier.fillMaxSize().then(when (look) {
             "Classic" -> Modifier.background(surface).background(Brush.verticalGradient(listOf(top, surface, surface)))
             "Gradient" -> Modifier.background(surface).background(Brush.verticalGradient(listOf(top.copy(alpha = 0.95f), top.copy(alpha = 0.55f), surface)))
-            "Plain" -> Modifier.background(surface)
+            // Minimal: no pictures, a quiet theme-coloured gradient.
+            "Plain" -> Modifier.background(surface).background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surfaceContainerHigh, surface)))
             else -> Modifier
         })
             .clickable(enabled = false) {}.statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp),
@@ -203,11 +215,14 @@ fun NowPlayingScreen(vm: MainViewModel, nav: AppNav) {
             IconButton(onClick = { nav.sheet = Sheet.PlayerMenu }) { Icon(Icons.Filled.MoreVert, "More") }
         }
         Spacer(Modifier.height(20.dp))
-        Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
+        // Background only / Minimal: no artwork square at all (its space goes to the lyrics, or the controls move up
+        // from the bottom). Lyrics still open in the same place.
+        if (!showArt) {
+            if (showLyrics) Box(Modifier.fillMaxWidth().weight(1f)) { LyricsView(vm, nav, song, tags) } else Spacer(Modifier.weight(1f))
+        } else Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
             if (showLyrics) LyricsView(vm, nav, song, tags)
             else {
-                val artSize = if (look == "Custom") data.settings.customArt else 0
-                SongArt(song, 400.dp, Modifier.fillMaxSize(if (artSize == 1) 0.6f else 1f).alpha(if (look == "Immersive" || artSize == 2) 0f else 1f)
+                SongArt(song, 400.dp, Modifier.fillMaxSize().alpha(if (look == "Immersive") 0f else 1f)
                     // TalkBack: the same actions as the gestures.
                     .semantics { customActions = listOf(
                         CustomAccessibilityAction("Change artwork") { nav.artPicker = ArtTarget.ForSong(song); true },
@@ -231,13 +246,19 @@ fun NowPlayingScreen(vm: MainViewModel, nav: AppNav) {
         Spacer(Modifier.height(24.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(song.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Press and hold the title: this song's Song info (music keeps playing; Back returns here).
+                val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+                Text(song.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.combinedClickable(onClick = {}, onLongClickLabel = "Open song info", onLongClick = {
+                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        nav.open(Route.SongDetails(song.id))
+                    }))
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                     FormatBadge(song.format)
                     Text("  " + qualityLine(song, tags), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            IconButton(onClick = { nav.sheet = Sheet.SaveGem }) { Icon(Icons.Filled.Diamond, "Save a gem") }
+            IconButton(onClick = { nav.sheet = Sheet.SaveGem() }) { Icon(Icons.Filled.Diamond, "Save a gem") }
             IconButton(onClick = { vm.toggleFavorite(song.id) }) {
                 Icon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (fav) "Remove from favourites" else "Add to favourites", tint = if (fav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             }
@@ -258,7 +279,7 @@ fun NowPlayingScreen(vm: MainViewModel, nav: AppNav) {
                 Icon(if (player.repeat == Repeat.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat, "Repeat", Modifier.size(24.dp))
             }
         }
-        Spacer(Modifier.weight(1f))
+        if (showArt) Spacer(Modifier.weight(1f)) else Spacer(Modifier.height(20.dp))
         Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             val sleep = sleepLabel(player.sleepEndAt, player.sleepEndOfSong)
             AssistChip(onClick = { nav.sheet = Sheet.SleepTimer }, label = { Text(sleep ?: "Sleep timer") }, leadingIcon = { Icon(Icons.Filled.Timer, null, Modifier.size(18.dp)) })
@@ -267,6 +288,16 @@ fun NowPlayingScreen(vm: MainViewModel, nav: AppNav) {
         }
     }
     }
+    }
+}
+
+/**
+ * What the full player shows for a song: its own choice, else More → Appearance → Full player. "Background only"
+ * for a song that has no background picture shows its artwork instead (there is nothing else to show).
+ */
+fun playerVisualFor(data: com.cantus.player.data.AppData, songId: Long, hasBackground: Boolean): com.cantus.player.data.PlayerVisual {
+    val v = data.songVisual[songId] ?: data.settings.playerVisual
+    return if (v == com.cantus.player.data.PlayerVisual.BACKGROUND && !hasBackground) com.cantus.player.data.PlayerVisual.ARTWORK else v
 }
 
 @Composable
@@ -484,7 +515,7 @@ fun UpNextSheet(vm: MainViewModel, nav: AppNav, close: () -> Unit) {
                 Text("Now playing", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 24.dp, top = 8.dp))
                 SongRow(current, playing = true, trailing = { Icon(Icons.Filled.GraphicEq, null, tint = MaterialTheme.colorScheme.primary) }) {}
             }
-            Text("Next • ${songCount(next.size)}" + if (player.shuffle) " (shuffled)" else "", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 24.dp, top = 8.dp))
+            Text("Next • ${songCount(player.upNextCount)}" + if (player.shuffle) " (shuffled)" else "", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 24.dp, top = 8.dp))
             LazyColumn(Modifier.height(420.dp)) {
                 itemsIndexed(next, key = { i, s -> "$i-${s.id}" }) { i, s ->
                     val rowHeight = 64.dp
@@ -512,61 +543,101 @@ fun UpNextSheet(vm: MainViewModel, nav: AppNav, close: () -> Unit) {
     }
 }
 
-/** 6.6 · Save a gem: keep your favourite part of the song. */
+/**
+ * 6.11 · Save a gem / Edit gem: keep your favourite part of a song.
+ * Start and end are separate: "Start now" sets only the start, "End now" only the end, each from the exact playing
+ * position at the moment you press it (also while paused). Preview plays just that part and stops at the end;
+ * closing this sheet puts the song back where it was. The music file is never cut or changed.
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SaveGemSheet(vm: MainViewModel, close: () -> Unit) {
+fun SaveGemSheet(vm: MainViewModel, gemId: Long?, close: () -> Unit) {
     val player by vm.player.state.collectAsStateWithLifecycle()
     val now by vm.player.position.collectAsStateWithLifecycle()
     val lib by vm.library.collectAsStateWithLifecycle()
-    val song = player.currentId?.let { lib.byId[it] } ?: return close()
-    val dur = player.durationMs.coerceAtLeast(1)
-    var start by remember { mutableStateOf(now.coerceAtMost(dur - 1000).toFloat()) }
-    var end by remember { mutableStateOf((now + 30_000).coerceAtMost(dur).toFloat()) }
-    var label by remember { mutableStateOf("Chorus") }
-    var customLabel by remember { mutableStateOf(false) }
-    var previewing by remember { mutableStateOf(false) }
-    val close2 = { vm.player.stopPreview(); close() }
+    val data by vm.data.collectAsStateWithLifecycle()
+    val editing = remember(gemId) { gemId?.let { id -> vm.data.value.gems.firstOrNull { it.id == id } } }
+    val song = (editing?.songId ?: player.currentId)?.let { lib.byId[it] } ?: return close()
+    val isCurrent = player.currentId == song.id && player.gem == null
+    val dur = (if (isCurrent) player.durationMs else 0L).takeIf { it > 0 } ?: song.durationMs.coerceAtLeast(com.cantus.player.data.GemRange.MIN_MS)
+    var start by remember { mutableStateOf(editing?.startMs ?: vm.player.positionNow().coerceAtMost(dur - com.cantus.player.data.GemRange.MIN_MS).coerceAtLeast(0)) }
+    var end by remember { mutableStateOf(editing?.endMs ?: (start + com.cantus.player.data.GemRange.DEFAULT_MS).coerceAtMost(dur)) }
+    val presets = listOf("Hook", "Chorus", "Verse", "Intro", "Drop")
+    var label by remember { mutableStateOf(editing?.label ?: "Chorus") }
+    var customLabel by remember { mutableStateOf(editing != null && editing.label !in presets) }
+    val problem = com.cantus.player.data.GemRange.problem(start, end, dur)
+    val previewing = player.previewing && isCurrent
+    fun preview() { if (problem == null && isCurrent) vm.player.previewPart(start, end) }
+    val close2 = { vm.player.endPreview(); close() }
     ModalBottomSheet(onDismissRequest = close2, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 24.dp).navigationBarsPadding()) {
-            Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Diamond, null, tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(10.dp)); Text("Save a gem", style = MaterialTheme.typography.titleLarge) }
-            Text("Keep your favourite part of \"${song.title}\"", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(12.dp))
-            Row { Text(formatDuration(start.toLong()), fontWeight = FontWeight.SemiBold); Spacer(Modifier.weight(1f)); Text(formatDuration(end.toLong()), fontWeight = FontWeight.SemiBold) }
-            RangeSlider(value = start..end, onValueChange = { r -> start = r.start; end = maxOf(r.endInclusive, r.start + 2000f).coerceAtMost(dur.toFloat()) }, valueRange = 0f..dur.toFloat(),
-                onValueChangeFinished = { if (previewing) vm.player.previewPart(start.toLong(), end.toLong()) })
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.material3.FilledTonalButton(onClick = { start = now.toFloat().coerceAtMost(end - 2000) }, modifier = Modifier.weight(1f)) { Text("Start = now (${formatDuration(now)})", maxLines = 1) }
-                androidx.compose.material3.FilledTonalButton(onClick = { end = now.toFloat().coerceAtLeast(start + 2000) }, modifier = Modifier.weight(1f)) { Text("End = now (${formatDuration(now)})", maxLines = 1) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SongArt(song, 56.dp, corner = 12.dp)
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Diamond, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Text(if (editing != null) "  Edit gem" else "  Save a gem", style = MaterialTheme.typography.titleLarge)
+                    }
+                    Text(song.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${song.artist} • ${formatDuration(dur)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
+            Spacer(Modifier.height(14.dp))
+            // Start and end, each with its own value (they are never the same variable).
+            Row(verticalAlignment = Alignment.Bottom) {
+                Column { Text("START", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(formatDuration(start), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold) }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("LENGTH", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (end > start) formatDuration(end - start) else "–", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                }
+                Column(horizontalAlignment = Alignment.End) { Text("END", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(formatDuration(end), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold) }
+            }
+            RangeSlider(value = start.toFloat()..end.toFloat().coerceAtLeast(start.toFloat()), valueRange = 0f..dur.toFloat(),
+                onValueChange = { r -> start = r.start.toLong(); end = r.endInclusive.toLong() },
+                onValueChangeFinished = { if (previewing) preview() })
+            if (isCurrent) Text("Playing at ${formatDuration(now)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                androidx.compose.material3.FilledTonalButton(enabled = isCurrent, onClick = {
+                    val (s, e) = com.cantus.player.data.GemRange.startAt(vm.player.positionNow(), end, dur); start = s; end = e
+                }, modifier = Modifier.weight(1f)) { Text("Start now", maxLines = 1) }
+                androidx.compose.material3.FilledTonalButton(enabled = isCurrent, onClick = {
+                    end = com.cantus.player.data.GemRange.endAt(vm.player.positionNow(), start, dur).second
+                }, modifier = Modifier.weight(1f)) { Text("End now", maxLines = 1) }
+            }
+            if (!isCurrent) TextButton(onClick = { vm.player.play(listOf(song), 0, "Gems"); vm.player.seekTo(start) }) { Text("Play this song to use Start now, End now and Preview") }
+            problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
             Text("Name this gem", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Hook", "Chorus", "Verse", "Intro", "Drop").forEach { l -> FilterChip(label == l && !customLabel, { label = l; customLabel = false }, { Text(l) }) }
-                FilterChip(customLabel, { customLabel = true; label = "" }, { Text("Custom…") })
+                presets.forEach { l -> FilterChip(label == l && !customLabel, { label = l; customLabel = false }, { Text(l) }) }
+                FilterChip(customLabel, { customLabel = true; if (label in presets) label = "" }, { Text("Custom…") })
             }
             if (customLabel) OutlinedTextField(label, { label = it.take(30) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilledIconButton(onClick = {
-                        if (previewing) vm.player.stopPreview() else vm.player.previewPart(start.toLong(), end.toLong())
-                        previewing = !previewing
-                    }) { Icon(if (previewing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (previewing) "Stop preview" else "Preview") }
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(if (previewing) "Previewing  ${label.ifBlank { "Gem" }} • ${formatDuration(start.toLong())} – ${formatDuration(end.toLong())}" else "Preview ${formatDuration((end - start).toLong())}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        if (previewing) Text("${formatDuration((now - start.toLong()).coerceAtLeast(0))} / ${formatDuration((end - start).toLong())} • repeats until you stop", style = MaterialTheme.typography.bodySmall)
-                        if (previewing) androidx.compose.material3.LinearProgressIndicator(progress = { ((now - start) / (end - start)).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().padding(top = 4.dp), drawStopIndicator = {})
+                    FilledIconButton(enabled = isCurrent && problem == null, onClick = { if (previewing) vm.player.stopPreview() else preview() }) {
+                        Icon(if (previewing) Icons.Filled.Stop else Icons.Filled.PlayArrow, if (previewing) "Stop preview" else "Preview")
                     }
-                    Icon(Icons.Filled.Repeat, "Repeats", tint = MaterialTheme.colorScheme.primary)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(if (previewing) "Previewing ${formatDuration(start)} – ${formatDuration(end)}" else "Preview this part", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        if (previewing) {
+                            Text("${formatDuration((now - start).coerceIn(0, end - start))} / ${formatDuration(end - start)} • stops at the end", style = MaterialTheme.typography.bodySmall)
+                            androidx.compose.material3.LinearProgressIndicator(progress = { ((now - start).toFloat() / (end - start).coerceAtLeast(1)).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().padding(top = 4.dp), drawStopIndicator = {})
+                        } else Text("Plays only ${formatDuration((end - start).coerceAtLeast(0))}, then stops", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
-            Button(onClick = { vm.saveGem(song.id, start.toLong(), end.toLong(), label.ifBlank { "Gem" }); close2() }, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-                Icon(Icons.Filled.Check, null); Spacer(Modifier.width(6.dp)); Text("Save gem")
+            Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = close2, modifier = Modifier.weight(1f)) { Text("Cancel") }
+                Button(enabled = problem == null, onClick = {
+                    if (editing != null) vm.updateGem(editing.id, start, end, label.ifBlank { "Gem" }) else vm.saveGem(song.id, start, end, label.ifBlank { "Gem" })
+                    close2()
+                }, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.Check, null); Spacer(Modifier.width(6.dp)); Text(if (editing != null) "Save changes" else "Save gem") }
             }
         }
     }
 }
 
-/** 6.3 · Player menu (⋮ on Now Playing). */
+/** 6.5 · Player menu (⋮ on Now Playing). Everything here is about the song that is playing now. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerMenuSheet(vm: MainViewModel, nav: AppNav, close: () -> Unit) {
@@ -574,30 +645,58 @@ fun PlayerMenuSheet(vm: MainViewModel, nav: AppNav, close: () -> Unit) {
     val lib by vm.library.collectAsStateWithLifecycle()
     val data by vm.data.collectAsStateWithLifecycle()
     val song = player.currentId?.let { lib.byId[it] } ?: return close()
+    var modes by remember { mutableStateOf(false) }
+    val bgPage = "song:${song.id}"
+    val bgTarget = ArtTarget.ForBackground(bgPage, song.title, ArtTarget.ForSong(song))
+    val hasBg = data.artwork.containsKey(com.cantus.player.data.ArtKeys.background(bgPage))
+    val own = data.songVisual[song.id]
+    val shown = playerVisualFor(data, song.id, hasBg)
     ModalBottomSheet(onDismissRequest = close) {
         Column(Modifier.navigationBarsPadding()) {
-            SheetAction(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist…") { nav.sheet = Sheet.AddToPlaylist(listOf(song.id)) }
-            albumKeyFor(lib, data, song)?.let { k -> SheetAction(Icons.Filled.Album, "Go to album") { close(); nav.open(Route.AlbumPage(k)) } }
-            artistKeyFor(lib, song)?.let { k -> SheetAction(Icons.Filled.Person, "Go to artist") { close(); nav.open(Route.ArtistPage(k)) } }
-            SheetAction(Icons.Filled.Info, "Song details") { close(); nav.open(Route.SongDetails(song.id)) }
-            SheetAction(Icons.Filled.Image, "Change artwork") { close(); nav.artPicker = ArtTarget.ForSong(song) }
-            // This song's own background (separate from its artwork). The picture search has Adjust and Remove too.
-            val bgPage = "song:${song.id}"
-            val hasBg = data.artwork.containsKey(com.cantus.player.data.ArtKeys.background(bgPage))
-            SheetAction(Icons.Filled.Wallpaper, if (hasBg) "Change or adjust background" else "Add a background for this song") {
-                close(); nav.artPicker = ArtTarget.ForBackground(bgPage, song.title, ArtTarget.ForSong(song))
+            if (!modes) {
+                SheetAction(Icons.Filled.Info, "Song info") { close(); nav.open(Route.SongDetails(song.id)) }
+                SheetAction(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist…") { nav.sheet = Sheet.AddToPlaylist(listOf(song.id)) }
+                albumKeyFor(lib, data, song)?.let { k -> SheetAction(Icons.Filled.Album, "Go to album") { close(); nav.open(Route.AlbumPage(k)) } }
+                artistKeyFor(lib, song)?.let { k -> SheetAction(Icons.Filled.Person, "Go to artist") { close(); nav.open(Route.ArtistPage(k)) } }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                SheetAction(Icons.Filled.Tune, "Player look: ${shown.label}" + if (own == null) " (default)" else "") { modes = true }
+                SheetAction(Icons.Filled.Image, "Change artwork") { close(); nav.artPicker = ArtTarget.ForSong(song) }
+                SheetAction(Icons.Filled.Wallpaper, if (hasBg) "Change background image" else "Add a background image") { close(); nav.artPicker = bgTarget }
+                // Adjust the picture you see now: the background in Background only, else the artwork.
+                SheetAction(Icons.Filled.CropFree, "Adjust image position") {
+                    close(); nav.artPicker = if (shown == com.cantus.player.data.PlayerVisual.BACKGROUND) bgTarget else ArtTarget.ForSong(song)
+                }
+                if (hasBg) SheetAction(Icons.Filled.HideImage, "Remove this song's background") {
+                    close(); vm.resetArt(bgTarget); vm.setPageBg(bgPage, null); vm.toast("Background removed • ${song.title}")
+                }
+                if (own != null) SheetAction(Icons.Filled.SettingsBackupRestore, "Restore default appearance") { vm.setSongVisual(song.id, null); close() }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                SheetAction(Icons.Filled.Search, "Find the right song info") { nav.sheet = Sheet.FindMatch(song.id) }
+                SheetAction(Icons.Filled.Equalizer, "Equalizer") { close(); nav.open(Route.Equalizer) }
+                SheetAction(Icons.Filled.Delete, "Delete from device", MaterialTheme.colorScheme.error) { nav.sheet = Sheet.DeleteSongs(listOf(song.id)) }
+            } else {
+                // 6.19 · Player look for this song.
+                Text("Player look for this song", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+                Text("Only one picture shows at a time. Your artwork and background stay saved either way.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 24.dp))
+                VisualChoice("Follow More → Appearance (${data.settings.playerVisual.label})", own == null) { vm.setSongVisual(song.id, null); close() }
+                com.cantus.player.data.PlayerVisual.entries.forEach { v ->
+                    val note = if (v == com.cantus.player.data.PlayerVisual.BACKGROUND && !hasBg) " — add a background first" else ""
+                    VisualChoice(v.label + note, own == v, enabled = note.isEmpty()) { vm.setSongVisual(song.id, v); close() }
+                }
+                if (!hasBg) SheetAction(Icons.Filled.Wallpaper, "Add a background image") { close(); nav.artPicker = bgTarget }
             }
-            if (hasBg) SheetAction(Icons.Filled.HideImage, "Remove this song's background") {
-                close(); vm.resetArt(ArtTarget.ForBackground(bgPage, song.title, ArtTarget.ForSong(song))); vm.setPageBg(bgPage, null); vm.toast("Background removed • ${song.title}")
-            }
-            SheetAction(Icons.Filled.Search, "Find the right song info") { nav.sheet = Sheet.FindMatch(song.id) }
-            SheetAction(Icons.Filled.Equalizer, "Equalizer") { close(); nav.open(Route.Equalizer) }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            SheetAction(Icons.Filled.Delete, "Delete from device", MaterialTheme.colorScheme.error) { nav.sheet = Sheet.DeleteSongs(listOf(song.id)) }
         }
     }
 }
 
+@Composable
+private fun VisualChoice(text: String, on: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.RadioButton(on, onClick, enabled = enabled)
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline)
+    }
+}
 
 /** The minutes last picked in the sleep timer (to show the tick). */
 private var lastSleepMinutes = 0
@@ -625,7 +724,7 @@ private fun PlayerLookBox(vm: MainViewModel, look: String, artModels: List<Any>,
     val models = if (look == "Custom") custom else artModels
     // The song's own background keeps its own framing and look; else the one for every song.
     val bg = if (look == "Custom") data.backgrounds[songPage] else null
-    PlayerBackdrop(models, look, bg) {
+    PlayerBackdrop(models, look, bg, dim = if (look == "Custom") data.settings.playerBgDim else null, extraBlur = if (look == "Custom") data.settings.playerBgBlur else 0) {
         // Light text and icons on the picture.
         val cs = MaterialTheme.colorScheme
         MaterialTheme(colorScheme = cs.copy(onSurface = Color.White, onSurfaceVariant = Color.White.copy(alpha = 0.78f), onBackground = Color.White, outline = Color.White.copy(alpha = 0.6f), surfaceContainer = Color.White.copy(alpha = 0.12f), background = Color.Transparent)) {
@@ -640,13 +739,15 @@ private fun PlayerLookBox(vm: MainViewModel, look: String, artModels: List<Any>,
  * so the preview and the real player match.
  */
 @Composable
-fun PlayerBackdrop(models: List<Any>, look: String, bg0: com.cantus.player.data.PageBg?, framing: com.cantus.player.data.Framing? = null, content: @Composable () -> Unit) {
+fun PlayerBackdrop(models: List<Any>, look: String, bg0: com.cantus.player.data.PageBg?, framing: com.cantus.player.data.Framing? = null,
+    /** Full player → Background dim (0–1); null = the usual shade. */ dim: Float? = null, /** Full player → Background blur (0–3). */ extraBlur: Int = 0,
+    content: @Composable () -> Unit) {
     // Backgrounds saved before the editor existed have no framing: keep them exactly as they looked (no blur / filter).
     val bg = bg0?.takeIf { it.frame != null || framing != null }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         val f = framing ?: bg?.frame ?: com.cantus.player.data.Framing.DEFAULT
         val filter = remember(bg?.gray, bg?.saturation) { bg?.let { pictureFilter(it) } }
-        val blur = when { look == "Blurred" -> 40.dp; bg != null && bg.blur > 0 -> (bg.blur * 8).dp; else -> 0.dp }
+        val blur = when { look == "Blurred" -> 40.dp; bg != null && bg.blur > 0 -> (bg.blur * 8).dp; extraBlur > 0 -> (extraBlur * 8).dp; else -> 0.dp }
         androidx.compose.animation.Crossfade(models, animationSpec = tween(450), label = "player look") { m ->
             var i by remember(m) { mutableIntStateOf(0) }
             // Immersive / Blurred stretch the song's square artwork over the whole screen: keep where you centred it,
@@ -655,6 +756,7 @@ fun PlayerBackdrop(models: List<Any>, look: String, bg0: com.cantus.player.data.
                 Modifier.fillMaxSize().then(if (blur > 0.dp) Modifier.blur(blur) else Modifier), colorFilter = filter, onError = { i++ })
         }
         val shade = if (look == "Immersive") arrayOf(0f to Color.Black.copy(alpha = 0.4f), 0.3f to Color.Black.copy(alpha = 0.08f), 0.5f to Color.Black.copy(alpha = 0.55f), 1f to Color.Black.copy(alpha = 0.92f))
+            else if (dim != null) arrayOf(0f to Color.Black.copy(alpha = (dim * 0.9f).coerceIn(0f, 1f)), 0.55f to Color.Black.copy(alpha = dim.coerceIn(0f, 1f)), 1f to Color.Black.copy(alpha = (0.35f + dim).coerceIn(0f, 0.95f)))
             else arrayOf(0f to Color.Black.copy(alpha = 0.45f), 0.5f to Color.Black.copy(alpha = 0.55f), 1f to Color.Black.copy(alpha = 0.8f))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(*shade)))
         content()

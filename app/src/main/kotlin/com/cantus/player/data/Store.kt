@@ -100,6 +100,18 @@ data class Settings(
     val discoAlbumShow: String = "ALL",
     /** When the music folders were last scanned. */
     val lastScanAt: Long = 0,
+    /**
+     * Full player (More → Appearance → Full player): what it shows for songs without their own choice — the song's
+     * artwork, the song's own background picture, or neither. Never both at once.
+     */
+    val playerVisual: PlayerVisual = PlayerVisual.ARTWORK,
+    /** How dark (0–1) and how blurred (0–3) a song's background is made behind the player's text. */
+    val playerBgDim: Float = 0.45f,
+    val playerBgBlur: Int = 0,
+    /** Look for a newer Cantus on GitHub (More → About Cantus). */
+    val updateChecks: Boolean = true,
+    /** Also offer preview (pre-release) versions. */
+    val updatePreviews: Boolean = false,
 )
 
 /** Everything Cantus remembers, kept in one file on the phone (files/cantus.json). */
@@ -148,6 +160,17 @@ data class AppData(
     val pendingImport: PendingImport? = null,
     /** Shares received, newest first (latest 50), for the report. */
     val imports: List<ImportEvent> = emptyList(),
+    /**
+     * Song ids Cantus has already seen (null = no list yet: the first scan only records them and marks nothing new),
+     * and songs that are new: id → when they were first found. A song stops being new when it is played, marked as
+     * seen, or after 7 days. Song info arriving never makes a song new again.
+     */
+    val knownIds: Set<Long>? = null,
+    val newSongs: Map<Long, Long> = emptyMap(),
+    /** A song's own full-player choice (missing = follow More → Appearance → Full player). */
+    val songVisual: Map<Long, PlayerVisual> = emptyMap(),
+    /** Your edits to song info (kept in Cantus; files are never changed). */
+    val songEdits: Map<Long, SongEdit> = emptyMap(),
 )
 
 class Store(private val context: Context) {
@@ -232,6 +255,10 @@ class Store(private val context: Context) {
         put("imports", JSONArray().apply { d.imports.forEach { e -> put(JSONObject().put("at", e.at).put("src", e.source).put("act", e.action).put("mime", e.mime).put("pay", e.payload)
             .put("s", e.session).put("t", e.target).put("p", e.purpose).put("r", e.retrieval).put("st", e.status).put("why", e.reason)) } })
         put("artwork", JSONObject().apply { d.artwork.forEach { (k, v) -> put(k, artJson(v)) } })
+        d.knownIds?.let { put("knownIds", JSONArray(it.toList())) }
+        put("newSongs", JSONObject().apply { d.newSongs.forEach { (k, v) -> put(k.toString(), v) } })
+        put("songVisual", JSONObject().apply { d.songVisual.forEach { (k, v) -> put(k.toString(), v.name) } })
+        put("songEdits", JSONObject().apply { d.songEdits.forEach { (k, e) -> put(k.toString(), JSONObject().putOpt("t", e.title).putOpt("a", e.artist).putOpt("al", e.album).putOpt("y", e.year).putOpt("n", e.track)) } })
         if (includeCache) put("matchLog", JSONObject().apply { d.matchLog.forEach { (k, v) -> put(k.toString(), attemptJson(v)) } })
         if (includeCache) {
             put("releases", JSONObject().apply { d.releases.forEach { (k, v) -> put(k, releaseJson(v)) } })
@@ -275,6 +302,10 @@ class Store(private val context: Context) {
         imports = o.optJSONArray("imports").objects { x -> x as JSONObject; ImportEvent(x.optLong("at"), x.optString("src"), x.optString("act"), x.optString("mime"), x.optString("pay"),
             x.optString("s"), x.optString("t"), x.optString("p"), x.optString("r"), x.optString("st"), x.optString("why")) },
         artwork = o.optJSONObject("artwork").map { k, v -> k to artFrom(v as JSONObject) },
+        knownIds = o.optJSONArray("knownIds")?.longs()?.toSet(),
+        newSongs = o.optJSONObject("newSongs").map { k, v -> k.toLong() to (v as Number).toLong() },
+        songVisual = o.optJSONObject("songVisual").map { k, v -> k.toLong() to (PlayerVisual.of(v as String) ?: error("unknown")) },
+        songEdits = o.optJSONObject("songEdits").map { k, v -> v as JSONObject; k.toLong() to SongEdit(v.optStr("t"), v.optStr("a"), v.optStr("al"), if (v.has("y")) v.getInt("y") else null, if (v.has("n")) v.getInt("n") else null) },
         matchLog = o.optJSONObject("matchLog").map { k, v -> k.toLong() to attemptFrom(v as JSONObject) },
         releases = o.optJSONObject("releases").map { k, v -> k to releaseFrom(v as JSONObject) },
         artists = o.optJSONObject("artists").map { k, v ->
@@ -295,6 +326,7 @@ class Store(private val context: Context) {
         put("formatFilter", JSONArray(s.formatFilter.toList())); put("tabOrder", JSONArray(s.tabOrder)); put("hiddenTabs", JSONArray(s.hiddenTabs.toList())); put("tabLabels", s.tabLabels); put("hideBarOnScroll", s.hideBarOnScroll); put("startTab", s.startTab); put("lyricsOnline", s.lyricsOnline); put("lyricsIntoFile", s.lyricsIntoFile)
         put("eqPreset", s.eqPreset); put("eqBands", JSONArray(s.eqBands)); put("bassBoost", s.bassBoost)
         put("virtualizer", s.virtualizer); put("lastBackupAt", s.lastBackupAt); put("repairVersion", s.repairVersion); put("pageBackgrounds", s.pageBackgrounds); put("bgDim", s.bgDim.toDouble()); put("bgBlur", s.bgBlur); put("bgGray", s.bgGray); put("playerLook", s.playerLook); put("customArt", s.customArt); put("dArS", s.discoArtistSort); put("dArF", s.discoArtistShow); put("dAlS", s.discoAlbumSort); put("dAlF", s.discoAlbumShow); put("lastScanAt", s.lastScanAt)
+        put("pVis", s.playerVisual.name); put("pDim", s.playerBgDim.toDouble()); put("pBlur", s.playerBgBlur); put("updChk", s.updateChecks); put("updPre", s.updatePreviews)
     }
 
     private fun settingsFrom(o: JSONObject): Settings {
@@ -342,7 +374,11 @@ class Store(private val context: Context) {
             lastBackupAt = o.optLong("lastBackupAt", 0),
             repairVersion = o.optInt("repairVersion", 0),
             pageBackgrounds = o.optBoolean("pageBackgrounds", true), bgDim = o.optDouble("bgDim", 0.78).toFloat(), bgBlur = o.optInt("bgBlur", 1), bgGray = o.optBoolean("bgGray", false),
-            playerLook = o.optString("playerLook", "Classic"), customArt = o.optInt("customArt", 0),
+            // Before Dec 21 the look list also had Custom (your background, with the artwork on top) and Plain.
+            // They became full-player modes: Custom → Background only, Plain → Minimal; the look goes back to Classic.
+            playerLook = o.optString("playerLook", "Classic").let { if (it == "Custom" || it == "Plain") "Classic" else it }, customArt = o.optInt("customArt", 0),
+            playerVisual = PlayerVisual.of(o.optStr("pVis")) ?: when (o.optString("playerLook")) { "Custom" -> PlayerVisual.BACKGROUND; "Plain" -> PlayerVisual.MINIMAL; else -> PlayerVisual.ARTWORK },
+            playerBgDim = o.optDouble("pDim", 0.45).toFloat(), playerBgBlur = o.optInt("pBlur", 0), updateChecks = o.optBoolean("updChk", true), updatePreviews = o.optBoolean("updPre", false),
             discoArtistSort = o.optString("dArS", "NAME_AZ"), discoArtistShow = o.optString("dArF", "ALL"), discoAlbumSort = o.optString("dAlS", "NAME_AZ"), discoAlbumShow = o.optString("dAlF", "ALL"), lastScanAt = o.optLong("lastScanAt", 0),
         )
     }

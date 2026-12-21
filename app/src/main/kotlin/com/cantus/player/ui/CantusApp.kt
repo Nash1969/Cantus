@@ -76,10 +76,13 @@ sealed interface Sheet {
     data class AddToPlaylist(val ids: List<Long>) : Sheet
     data class NewPlaylist(val ids: List<Long>) : Sheet
     data class DeleteSongs(val ids: List<Long>) : Sheet
+    /** Everything you can do with selected songs (from the selection bar's ⋮). */
+    data class Bulk(val ids: List<Long>, val playlistId: Long?, val kind: SelectKind) : Sheet
     data object SortFilter : Sheet
     data object SleepTimer : Sheet
     data object UpNext : Sheet
-    data object SaveGem : Sheet
+    /** Save a gem from the playing song, or edit the saved gem [gemId]. */
+    data class SaveGem(val gemId: Long? = null) : Sheet
     data object PlayerMenu : Sheet
     data class FindMatch(val id: Long) : Sheet
     data class FindLyrics(val id: Long) : Sheet
@@ -111,6 +114,8 @@ class AppNav {
     var viewer by mutableStateOf<ViewerImage?>(null)
     /** Page background settings for [ViewerImage.page] (page ⋮ → Page background, or the viewer's Background). */
     var background by mutableStateOf<ViewerImage?>(null)
+    /** The selection on the screen you are looking at (its action bar replaces the mini player and tabs). */
+    var selection by mutableStateOf<SelectionHost?>(null)
     /** Called with the state key of a page that was closed, so its saved state is let go. */
     var onForget: (String) -> Unit = {}
 
@@ -280,6 +285,12 @@ fun CantusApp(vm: MainViewModel) {
         }
     }
     BackHandler(enabled = true) { if (!nav.back()) (context as? Activity)?.moveTaskToBack(true) }
+    // Coming back to Cantus: maybe look for an update (at most every 12 hours; never blocks anything).
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_START) vm.checkForUpdates(manual = false) }
+        lifecycle.addObserver(obs); onDispose { lifecycle.removeObserver(obs) }
+    }
 
     val player by vm.player.state.collectAsStateWithLifecycle()
     val position = vm.player.position.collectAsStateWithLifecycle()
@@ -290,11 +301,15 @@ fun CantusApp(vm: MainViewModel) {
         Column(Modifier.fillMaxSize()) {
             // Each page keeps its own state (scroll position, Artists/Albums…) while other pages are on top.
             Box(Modifier.weight(1f).nestedScroll(hideOnScroll)) { states.SaveableStateProvider(nav.stateKey()) { Screen(vm, nav) } }
-            MiniPlayer(player, current, { position.value }, onOpen = { nav.showPlayer = true }, onToggle = vm.player::toggle, onNext = vm.player::next)
-            AnimatedVisibility(barShown) {
-                CantusNavBar(if (nav.tab in barTabs) nav.tab else Tab.MORE, barTabs, st.tabLabels) { nav.selectTab(it); barShown = true }
+            val selecting = nav.selection
+            if (selecting != null) SelectionBar(vm, nav, selecting)
+            else {
+                MiniPlayer(player, current, { position.value }, onOpen = { nav.showPlayer = true }, onToggle = vm.player::toggle, onNext = vm.player::next)
+                AnimatedVisibility(barShown) {
+                    CantusNavBar(if (nav.tab in barTabs) nav.tab else Tab.MORE, barTabs, st.tabLabels) { nav.selectTab(it); barShown = true }
+                }
+                if (!barShown) Spacer(Modifier.navigationBarsPadding()) // keep clear of Android's own buttons while the bar is hidden
             }
-            if (!barShown) Spacer(Modifier.navigationBarsPadding()) // keep clear of Android's own buttons while the bar is hidden
         }
         AnimatedVisibility(nav.showPlayer && current != null, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
             NowPlayingScreen(vm, nav)
@@ -307,6 +322,7 @@ fun CantusApp(vm: MainViewModel) {
         importing?.let { sh -> androidx.compose.runtime.key(sh.id) { ImportScreen(vm, sh) } }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = if (nav.showPlayer) 24.dp else 160.dp))
         Sheets(vm, nav)
+        UpdateDialog(vm)
     }
 }
 
@@ -336,7 +352,7 @@ private fun Screen(vm: MainViewModel, nav: AppNav) {
         Route.DataBackup -> DataBackupScreen(vm, nav)
         Route.Settings -> SettingsScreen(vm, nav)
         Route.MusicFolders -> MusicFoldersScreen(vm, nav)
-        Route.About -> AboutScreen(nav)
+        Route.About -> AboutScreen(vm, nav)
         Route.Licences -> LicencesScreen(nav)
         Route.Help -> HelpScreen(nav)
         Route.SourceHealth -> SourceHealthScreen(vm, nav)
@@ -357,10 +373,11 @@ private fun Sheets(vm: MainViewModel, nav: AppNav) {
             if (s.ids.isEmpty()) nav.openInTab(Tab.PLAYLISTS, Route.PlaylistPage(PlaylistKind.USER, id))
         }
         is Sheet.DeleteSongs -> DeleteSongsDialog(vm, s.ids, close)
+        is Sheet.Bulk -> BulkActionsSheet(vm, nav, s.ids, s.playlistId, s.kind, close)
         Sheet.SortFilter -> SortFilterSheet(vm, close)
         Sheet.SleepTimer -> SleepTimerSheet(vm, close)
         Sheet.UpNext -> UpNextSheet(vm, nav, close)
-        Sheet.SaveGem -> SaveGemSheet(vm, close)
+        is Sheet.SaveGem -> SaveGemSheet(vm, s.gemId, close)
         Sheet.PlayerMenu -> PlayerMenuSheet(vm, nav, close)
         is Sheet.FindMatch -> FindMatchSheet(vm, s.id, close)
         is Sheet.FindLyrics -> FindLyricsSheet(vm, s.id, close)

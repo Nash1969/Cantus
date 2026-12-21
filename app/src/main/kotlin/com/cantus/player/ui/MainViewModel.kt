@@ -128,9 +128,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val library: StateFlow<LibraryState> = combine(
         allSongs,
         // Only what the build reads: saving e.g. "last scan time" or a play count must not rebuild every album.
-        data.map { Triple(it.settings, it.hiddenFolders to it.excludedFolders, LibInputs(it.songInfo, it.releases, it.albumReleases, it.albumMoves, it.artistSame, it.artistApart)) }
+        data.map { Triple(it.settings, it.hiddenFolders to it.excludedFolders, LibInputs(it.songInfo, it.releases, it.albumReleases, it.albumMoves, it.artistSame, it.artistApart, it.songEdits)) }
             .distinctUntilChangedBy { (st, f, mb) -> listOf(st.hideShortClips, st.minDurationSec, st.sortBy, st.sortAscending, f, mb) },
-    ) { all, inputs -> all to inputs }
+    ) { all, inputs -> all?.let { list -> val e = inputs.third.edits; if (e.isEmpty()) list else list.map { s -> e[s.id]?.applyTo(s) ?: s } } to inputs }
         .transformLatest { (all, inputs) ->
             val (settings, folders, mb) = inputs
             if (all == null) { emit(LibraryState()); return@transformLatest }
@@ -153,11 +153,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { library.map { l -> l.albums.flatMap { a -> a.songs.map { it.id to a.key } }.toMap() }.distinctUntilChanged().collect { com.cantus.player.data.ArtResolver.albumOf.value = it } }
         // One-time repair of the existing library with the corrected rules (safe to run again: it checks a version).
         viewModelScope.launch { repairLibrary() }
+        // A newer Cantus on GitHub? (quietly, a few seconds after start-up, so opening the app is never slowed down)
+        viewModelScope.launch { kotlinx.coroutines.delay(5_000); checkForUpdates(manual = false) }
         // When a picture changes, the notification, lock screen and widget follow.
         viewModelScope.launch { store.artwork.drop(1).collect { player.refreshArtwork() } }
     }
 
-    override fun onCleared() { player.release(); super.onCleared() }
+    override fun onCleared() {
+        if (observing) getApplication<Application>().contentResolver.unregisterContentObserver(mediaObserver)
+        player.release(); super.onCleared()
+    }
 
     private fun msg(text: String, action: String? = null, onAction: (() -> Unit)? = null) { _events.tryEmit(UiEvent.Message(text, action, onAction)) }
 
@@ -173,25 +178,139 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (cached != null && allSongs.value == null) allSongs.value = cached
             if (cached == null || data.value.settings.scanOnOpen) rescan(systemScan = false)
             else if (data.value.settings.songInfoEnabled) startSongInfoSync()
+            if (!observing) {
+                observing = true
+                getApplication<Application>().contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver)
+            }
         }
     }
 
     fun rescan(systemScan: Boolean = true) {
         if (scan.value != null) return
         viewModelScope.launch {
-            val before = allSongs.value?.map { it.id }?.toSet()
+            val beforeList = allSongs.value
             scan.value = ScanState(0, 0)
             if (systemScan) withContext(Dispatchers.IO) { MusicScanner.requestSystemScan(getApplication()) }
             val songs = MusicScanner.scan(getApplication(), data.value.settings.cleanNames) { d, t -> scan.value = ScanState(d, t) }
+            // New songs (saved, so the badge survives a restart) and files that only moved or were renamed.
+            val d0 = data.value
+            val r = com.cantus.player.data.NewSongs.update(d0.knownIds, d0.newSongs, beforeList, songs, System.currentTimeMillis())
+            if (r.moved.isNotEmpty()) carryOver(r.moved)
+            if (r.knownIds != d0.knownIds || r.newSongs != d0.newSongs) store.update { it.copy(knownIds = r.knownIds, newSongs = r.newSongs) }
             // Same songs as last time (the usual case when opening the app): keep the list, no rebuild.
             if (songs != allSongs.value) allSongs.value = songs
-            newSongs.value = if (before == null) 0 else songs.count { it.id !in before }
+            newSongs.value = if (beforeList == null) 0 else r.added.size
             scan.value = null
             LibraryCache.save(getApplication(), songs)
             settings { it.copy(lastScanAt = System.currentTimeMillis()) }
             if (data.value.settings.songInfoEnabled) startSongInfoSync()
         }
     }
+
+    /**
+     * A file moved or was renamed, so Android gave it a new id: its favourites, playlists, gems, play counts, song
+     * info, lyrics and your choices follow it to the new id.
+     */
+    private fun carryOver(moved: Map<Long, Long>) = store.update { d ->
+        fun <V> Map<Long, V>.moveKeys() = entries.associate { (k, v) -> (moved[k] ?: k) to v }
+        d.copy(
+            favorites = d.favorites.map { moved[it] ?: it }.distinct(),
+            playlists = d.playlists.map { p -> p.copy(songIds = p.songIds.map { moved[it] ?: it }.distinct()) },
+            gems = d.gems.map { g -> moved[g.songId]?.let { g.copy(songId = it) } ?: g },
+            playCounts = d.playCounts.moveKeys(), lastPlayed = d.lastPlayed.moveKeys(),
+            history = d.history.map { e -> moved[e.songId]?.let { e.copy(songId = it) } ?: e },
+            songInfo = d.songInfo.moveKeys(), lyrics = d.lyrics.moveKeys(), songVisual = d.songVisual.moveKeys(), songEdits = d.songEdits.moveKeys(),
+        )
+    }
+
+    /** Rescans by itself (a few seconds after the last change) when songs are added or removed while Cantus is open. */
+    private val mediaObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+        private var job: kotlinx.coroutines.Job? = null
+        override fun onChange(selfChange: Boolean) {
+            job?.cancel()
+            job = viewModelScope.launch { kotlinx.coroutines.delay(3_000); rescan(systemScan = false) }
+        }
+    }
+    private var observing = false
+
+    /** A song's own full-player look (null = follow More → Appearance → Full player). Pictures are never deleted. */
+    fun setSongVisual(id: Long, v: com.cantus.player.data.PlayerVisual?) =
+        store.update { d -> d.copy(songVisual = if (v == null) d.songVisual - id else d.songVisual + (id to v)) }
+
+    /** Song info edits kept in Cantus (null or empty = back to the file's info). The file is never changed. */
+    fun setSongEdit(id: Long, e: com.cantus.player.data.SongEdit?) {
+        store.update { d -> d.copy(songEdits = if (e == null || e.isEmpty) d.songEdits - id else d.songEdits + (id to e)) }
+        msg(if (e == null || e.isEmpty) "Back to the info from the file" else "Song info saved in Cantus")
+    }
+
+    // ---------------- App updates (GitHub Releases) ----------------
+
+    data class UpdateUi(
+        val checking: Boolean = false,
+        /** A newer version, if found. */
+        val release: com.cantus.player.data.AppRelease? = null,
+        /** Shown as the update window (set by a check; cleared by Later / Skip / closing). */
+        val prompt: Boolean = false,
+        val progress: Float? = null,
+        val ready: java.io.File? = null,
+        val message: String? = null,
+    )
+    val update = MutableStateFlow(UpdateUi())
+    private var updateJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Looks for a newer Cantus. Automatic checks (start-up, coming back to Cantus) run at most every 12 hours, never
+     * on mobile data when Wi-Fi only is on, and quietly; "Check for updates" always runs and says what it found.
+     */
+    fun checkForUpdates(manual: Boolean) {
+        val ctx = getApplication<Application>()
+        val s = data.value.settings
+        if (!manual && (!s.updateChecks || !Net.allowed() || System.currentTimeMillis() - com.cantus.player.data.AppUpdates.lastCheckAt(ctx) < com.cantus.player.data.AppUpdates.AUTO_INTERVAL_MS)) return
+        if (update.value.checking) return
+        update.value = update.value.copy(checking = true, message = null)
+        viewModelScope.launch {
+            com.cantus.player.data.AppUpdates.cleanUp(ctx)
+            when (val r = com.cantus.player.data.AppUpdates.check(ctx, s.updatePreviews)) {
+                is com.cantus.player.data.AppUpdates.Check.Available -> {
+                    val rel = r.release
+                    val ask = manual || (rel.versionCode != com.cantus.player.data.AppUpdates.skipped(ctx) && !com.cantus.player.data.AppUpdates.askedRecently(ctx, rel.versionCode))
+                    update.value = update.value.copy(checking = false, release = rel, prompt = ask)
+                }
+                com.cantus.player.data.AppUpdates.Check.UpToDate -> { update.value = update.value.copy(checking = false, release = null, message = "Cantus is up to date"); if (manual) msg("Cantus is up to date") }
+                is com.cantus.player.data.AppUpdates.Check.Failed -> { update.value = update.value.copy(checking = false, message = r.reason); if (manual) msg(r.reason) }
+            }
+        }
+    }
+
+    fun updateLater() { update.value.release?.let { com.cantus.player.data.AppUpdates.later(getApplication(), it.versionCode) }; update.value = update.value.copy(prompt = false) }
+    fun updateSkip() { update.value.release?.let { com.cantus.player.data.AppUpdates.skip(getApplication(), it.versionCode) }; update.value = update.value.copy(prompt = false) }
+    fun showUpdate() { if (update.value.release != null) update.value = update.value.copy(prompt = true) }
+
+    /** Downloads, then checks the file (checksum, Cantus, newer, same signing key) before offering to install. */
+    fun downloadUpdate() {
+        val rel = update.value.release ?: return
+        val ctx = getApplication<Application>()
+        updateJob?.cancel()
+        update.value = update.value.copy(progress = 0f, ready = null, message = null)
+        updateJob = viewModelScope.launch {
+            val file = runCatching { com.cantus.player.data.AppUpdates.download(ctx, rel) { p -> update.value = update.value.copy(progress = p) } }
+                .getOrElse { e ->
+                    if (e is kotlinx.coroutines.CancellationException) { update.value = update.value.copy(progress = null, message = "Download stopped • it continues where it left off next time"); throw e }
+                    update.value = update.value.copy(progress = null, message = "Download failed: ${e.message ?: "no connection"}. Try again."); return@launch
+                }
+            val problem = withContext(Dispatchers.IO) { com.cantus.player.data.AppUpdates.verify(ctx, file, rel) }
+            if (problem != null) { file.delete(); update.value = update.value.copy(progress = null, message = problem); return@launch }
+            update.value = update.value.copy(progress = null, ready = file, message = null)
+        }
+    }
+
+    fun cancelUpdateDownload() { updateJob?.cancel(); updateJob = null }
+
+    /** The song as the file describes it (before your Cantus edits). */
+    fun originalSong(id: Long): Song? = allSongs.value?.firstOrNull { it.id == id }
+
+    /** "Mark as seen": the song loses its New badge. */
+    fun markSeen(ids: Collection<Long>) = store.update { d -> d.copy(newSongs = d.newSongs - ids.toSet()) }
 
     @Volatile private var builtOnce = false
 
@@ -317,12 +436,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         msg(if (allIn) "Removed from \"${p.name}\"" else "Added to \"${p.name}\"")
     }
 
+    /** Selected songs → in or out of Favourites (one message, one Undo). */
+    fun setFavorites(ids: List<Long>, on: Boolean) {
+        val before = data.value.favorites
+        store.update { d -> d.copy(favorites = if (on) (ids.filter { it !in d.favorites } + d.favorites) else d.favorites - ids.toSet()) }
+        msg(if (on) "Added ${songCount(ids.size)} to Favourites" else "Removed ${songCount(ids.size)} from Favourites", "Undo") { store.update { it.copy(favorites = before) } }
+    }
+
+    /** Takes songs out of a playlist only — the music files stay on the phone. */
+    fun removeFromPlaylist(playlistId: Long, ids: List<Long>) {
+        val p = data.value.playlists.firstOrNull { it.id == playlistId } ?: return
+        store.update { d -> d.copy(playlists = d.playlists.map { if (it.id == playlistId) it.copy(songIds = it.songIds - ids.toSet()) else it }) }
+        msg("Removed ${songCount(ids.size)} from \"${p.name}\"", "Undo") { store.update { d -> d.copy(playlists = d.playlists.map { if (it.id == playlistId) p else it }) } }
+    }
+
+    /**
+     * Looks the songs up again (online song info). Songs whose info you picked yourself keep it: an automatic
+     * result never replaces your pick.
+     */
+    fun refreshSongInfo(ids: List<Long>) {
+        val manual = ids.filter { data.value.songInfo[it]?.manual == true }.toSet()
+        val redo = ids.filter { it !in manual }.toSet()
+        if (redo.isNotEmpty()) {
+            store.update { d -> d.copy(songInfo = d.songInfo - redo, notFound = d.notFound - redo, notFoundAt = d.notFoundAt - redo, pending = d.pending - redo, matchLog = d.matchLog - redo) }
+            com.cantus.player.data.MetadataWork.enqueue(getApplication(), replace = true)
+        }
+        msg(when {
+            redo.isEmpty() -> "You picked this info yourself, so it is kept"
+            manual.isEmpty() -> "Looking up ${songCount(redo.size)} again"
+            else -> "Looking up ${songCount(redo.size)} again • ${manual.size} you picked yourself are kept"
+        })
+    }
+
     fun removeFromPlaylist(playlistId: Long, songId: Long) =
         store.update { d -> d.copy(playlists = d.playlists.map { if (it.id == playlistId) it.copy(songIds = it.songIds - songId) else it }) }
 
     fun saveGem(songId: Long, startMs: Long, endMs: Long, label: String) {
         store.update { it.copy(gems = listOf(Gem(System.currentTimeMillis(), songId, startMs, endMs, label)) + it.gems) }
         msg("Gem saved")
+    }
+
+    /** Changes a saved gem's start, end and name (the song stays the same). */
+    fun updateGem(id: Long, startMs: Long, endMs: Long, label: String) {
+        store.update { d -> d.copy(gems = d.gems.map { if (it.id == id) it.copy(startMs = startMs, endMs = endMs, label = label) else it }) }
+        msg("Gem updated")
     }
 
     fun deleteGem(id: Long) {
@@ -350,30 +507,105 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- Deleting files ----------------
 
-    /** Asks Android to delete the files. Android shows its own "Allow Cantus to delete…?" box first. */
+    /** Songs waiting for Android's answer to a delete request. */
+    private var deleting: List<Song> = emptyList()
+
+    /**
+     * Deletes the music files from the phone, for good (not a recycle bin).
+     *  - Android 11 and newer: Android's own "Allow Cantus to delete …?" box is the only question (Cantus no longer
+     *    asks first as well). All the songs go in one request.
+     *  - Android 10: Cantus asks first (that dialog is shown by the caller); if Android then needs permission for a
+     *    file another app made, it asks once and Cantus tries again.
+     *  - Older: Cantus asks first, then deletes.
+     * Only after Android says yes and the files are really gone does Cantus tidy up (see [afterFilesDeleted]).
+     */
     fun requestDelete(songs: List<Song>, then: (() -> Unit)? = null) {
         if (songs.isEmpty()) return
         afterDelete = then
+        deleting = songs
         val resolver = getApplication<Application>().contentResolver
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val pi = MediaStore.createDeleteRequest(resolver, songs.map { it.uri })
             _events.tryEmit(UiEvent.Delete(pi.intentSender))
-        } else {
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    songs.forEach { resolver.delete(it.uri, null, null) }
-                    withContext(Dispatchers.Main) { onDeleteResult(true) }
-                } catch (e: SecurityException) {
-                    val sender = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) (e as? RecoverableSecurityException)?.userAction?.actionIntent?.intentSender else null)
-                    if (sender != null) _events.tryEmit(UiEvent.Delete(sender)) else msg("Android didn't allow deleting this file")
+        } else deleteDirect(songs)
+    }
+
+    private fun deleteDirect(songs: List<Song>) {
+        val resolver = getApplication<Application>().contentResolver
+        viewModelScope.launch(Dispatchers.IO) {
+            for (s in songs) {
+                try { resolver.delete(s.uri, null, null) }
+                catch (e: SecurityException) {
+                    // Android 10: a file made by another app needs your OK once; Cantus deletes again after it.
+                    val sender = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) (e as? RecoverableSecurityException)?.userAction?.actionIntent?.intentSender else null
+                    if (sender != null) { _events.tryEmit(UiEvent.Delete(sender)); return@launch }
                 }
             }
+            withContext(Dispatchers.Main) { finishDelete() }
         }
     }
 
+    /** Android's answer to the delete box. */
     fun onDeleteResult(ok: Boolean) {
-        if (ok) { afterDelete?.invoke(); msg("Deleted"); rescan(systemScan = false) }
-        afterDelete = null
+        if (!ok) {
+            // Cancelled or refused: nothing changes — the file, its playlists, favourites and the queue stay.
+            deleting = emptyList(); afterDelete = null
+            msg("Nothing was deleted")
+            return
+        }
+        // Android 10 asked for permission: now delete for real. Android 11+: the files are already deleted.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) deleteDirect(deleting) else finishDelete()
+    }
+
+    /** Checks which files are really gone, then tidies up only for those (partial success is reported as such). */
+    private fun finishDelete() {
+        val asked = deleting
+        deleting = emptyList()
+        viewModelScope.launch {
+            val gone = withContext(Dispatchers.IO) { asked.filter { !stillOnPhone(it) } }
+            // First what the caller wanted (e.g. duplicates: move playlists to the copy you keep), then tidy up.
+            if (gone.isNotEmpty()) { afterDelete?.invoke(); afterFilesDeleted(gone.map { it.id }.toSet()) }
+            afterDelete = null
+            msg(when {
+                gone.isEmpty() -> "Android didn't delete the file" + if (asked.size > 1) "s" else ""
+                gone.size == asked.size -> if (gone.size == 1) "Deleted \"${gone[0].title}\"" else "Deleted ${songCount(gone.size)}"
+                else -> "Deleted ${gone.size} of ${songCount(asked.size)} • the rest are still on your phone"
+            })
+        }
+    }
+
+    /** True while Android still lists the song or its file is still there. */
+    private fun stillOnPhone(s: Song): Boolean {
+        val listed = runCatching {
+            getApplication<Application>().contentResolver.query(s.uri, arrayOf(MediaStore.Audio.Media._ID), null, null, null)?.use { it.count > 0 } ?: false
+        }.getOrDefault(false)
+        return listed || (s.path.isNotBlank() && java.io.File(s.path).exists())
+    }
+
+    /**
+     * The files are gone: removes them from the song list (so All songs, albums and artists count right away),
+     * playlists, Favourites, gems, the play queue, Last Played, New, and their song info, lyrics, pictures and your
+     * choices. Play history and play counts are kept (statistics), as before.
+     */
+    private fun afterFilesDeleted(ids: Set<Long>) {
+        allSongs.value = allSongs.value?.filter { it.id !in ids }
+        allSongs.value?.let { list -> viewModelScope.launch(Dispatchers.IO) { LibraryCache.save(getApplication(), list) } }
+        player.removeSongs(ids)
+        resumeStore.state.value?.let { if (it.songId in ids) resumeStore.clear() }
+        store.update { d ->
+            d.copy(
+                favorites = d.favorites - ids, playlists = d.playlists.map { p -> if (p.songIds.any { it in ids }) p.copy(songIds = p.songIds - ids) else p },
+                gems = d.gems.filter { it.songId !in ids }, newSongs = d.newSongs - ids, knownIds = d.knownIds?.minus(ids),
+                songInfo = d.songInfo - ids, lyrics = d.lyrics - ids, pending = d.pending - ids, notFound = d.notFound - ids, notFoundAt = d.notFoundAt - ids,
+                matchLog = d.matchLog - ids, songVisual = d.songVisual - ids, songEdits = d.songEdits - ids, backgrounds = d.backgrounds - ids.map { "song:$it" }.toSet(),
+            )
+        }
+        ids.forEach { id ->
+            artwork.reset(com.cantus.player.data.ArtKind.SONG, id.toString())
+            artwork.reset(com.cantus.player.data.ArtKind.BACKGROUND, "song:$id")
+        }
+        // Picture files nothing else uses any more are removed; pictures shared with other songs stay.
+        viewModelScope.launch { artwork.cleanUpOrphans() }
     }
 
     // ---------------- Duplicates ----------------
@@ -1129,4 +1361,5 @@ data class LibInputs(
     val moves: Map<Long, String>,
     val same: Map<String, String>,
     val apart: Set<String>,
+    val edits: Map<Long, com.cantus.player.data.SongEdit> = emptyMap(),
 )

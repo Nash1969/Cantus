@@ -28,6 +28,12 @@ import androidx.compose.foundation.background
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
@@ -77,7 +83,12 @@ private fun niceDate(d: String?): String? = d?.let {
     }.getOrDefault(it)
 }
 
-/** 6.8 · Song details: info from MusicBrainz (if on) and from the file itself. */
+/**
+ * 06.13 · Song info: everything Cantus knows about one song — what the file says, what was found online (and how
+ * sure), the file itself, and your listening. Opened from any song's ⋮ (Song options), the player's ⋮, or by
+ * pressing and holding the song title on the full player. Nothing here is made up: a row only shows when there is
+ * a value. Edits are kept in Cantus; the music file is never changed.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SongDetailsScreen(vm: MainViewModel, nav: AppNav, id: Long) {
@@ -86,11 +97,18 @@ fun SongDetailsScreen(vm: MainViewModel, nav: AppNav, id: Long) {
     val song = lib.byId[id] ?: run { ClosesWhenMissing(nav, lib.ready); return }
     val tags = rememberTags(song)
     val info = data.songInfo[id]
+    val edit = data.songEdits[id]
     LaunchedEffect(info?.releaseId) { info?.releaseId?.let { vm.loadRelease(it) } }
     val context = LocalContext.current
-    fun copy(v: String) { (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Cantus", v)) }
+    fun copy(v: String) { (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Cantus", v)); vm.toast("Copied") }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val lyrics = tags?.lyrics ?: data.lyrics[id]
+    var editing by remember { mutableStateOf(false) }
+    val day = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
+    val dayTime = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault())
 
-    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
+    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
         item {
             // Big cover across the top that fades into the page, with a round back button on it.
             Box(Modifier.fillMaxWidth().height(300.dp)) {
@@ -102,6 +120,7 @@ fun SongDetailsScreen(vm: MainViewModel, nav: AppNav, id: Long) {
                 }
             }
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).offset(y = (-36).dp)) {
+                Text("SONG INFO", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 Text(song.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(song.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
                 song.album?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -109,12 +128,29 @@ fun SongDetailsScreen(vm: MainViewModel, nav: AppNav, id: Long) {
                     Pill("${song.format.label}${tags?.bitrateKbps?.takeIf { it > 0 }?.let { " • %,d kbps".format(it) } ?: ""}", MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface)
                     Pill(formatDuration(song.durationMs), MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface)
                     (info?.releaseDate?.take(4) ?: song.validYear.takeIf { it > 0 }?.toString())?.let { Pill(it, MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface) }
+                    if (id in data.favorites) Pill("♥ Favourite", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primary)
+                    if (edit != null) Pill("Edited in Cantus", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
                 }
+            }
+        }
+        // Actions for this song.
+        item {
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp).offset(y = (-20).dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                InfoAction(Icons.Filled.Edit, "Edit info") { editing = true }
+                InfoAction(Icons.Filled.Search, "Find the right match") { nav.sheet = Sheet.FindMatch(id) }
+                InfoAction(Icons.Filled.Refresh, "Refresh info") { vm.refreshSongInfo(listOf(id)) }
+                InfoAction(Icons.Filled.Image, "Change artwork") { nav.artPicker = ArtTarget.ForSong(song) }
+                InfoAction(Icons.Filled.Wallpaper, "Change background") { nav.artPicker = ArtTarget.ForBackground("song:$id", song.title, ArtTarget.ForSong(song)) }
+                InfoAction(Icons.Filled.Lyrics, if (lyrics != null) "View lyrics" else "Find lyrics") {
+                    if (lyrics != null) scope.launch { list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) } else nav.sheet = Sheet.FindLyrics(id)
+                }
+                InfoAction(Icons.Filled.Share, "Share") { shareSongs(context, listOf(song)) }
+                InfoAction(Icons.Filled.Folder, "Open folder") { nav.open(Route.FolderPage(song.folder)) }
             }
         }
         // Where the info comes from.
         item {
-            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Public, null, tint = MaterialTheme.colorScheme.primary)
                     Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
@@ -131,8 +167,10 @@ fun SongDetailsScreen(vm: MainViewModel, nav: AppNav, id: Long) {
             val rows = listOfNotNull(
                 "Track name" to (info?.title ?: tags?.first("TITLE") ?: song.title),
                 "Artists" to (info?.artists?.joinToString(", ") ?: tags?.all("ARTIST") ?: song.artist),
+                tags?.all("ALBUMARTIST")?.let { "Album artist" to it },
                 (info?.releaseTitle ?: tags?.first("ALBUM") ?: song.album)?.let { "Movie / album" to it },
                 (info?.trackNumber?.let { n -> info.trackCount?.let { "$n of $it" } ?: "$n" } ?: tags?.first("TRACKNUMBER"))?.let { "Track number" to it },
+                tags?.first("DISCNUMBER")?.let { "Disc number" to it },
                 (niceDate(info?.releaseDate) ?: tags?.first("DATE"))?.let { "Release date" to it },
                 (info?.language ?: tags?.first("LANGUAGE"))?.let { "Language" to it },
                 (info?.composers?.joinToString(", ")?.ifBlank { null } ?: tags?.all("COMPOSER"))?.let { "Composer" to it },
@@ -140,22 +178,109 @@ fun SongDetailsScreen(vm: MainViewModel, nav: AppNav, id: Long) {
                 (info?.label ?: info?.releaseId?.let { data.releases[it]?.label } ?: tags?.first("LABEL") ?: tags?.first("PUBLISHER"))?.let { "Label" to it },
                 tags?.first("GENRE")?.let { "Genre" to it },
                 (info?.isrc ?: tags?.first("ISRC"))?.let { "ISRC" to it },
-                "Embedded lyrics" to when { tags == null -> "…"; tags.lyrics == null -> "No — none in the file"; com.cantus.player.data.Lyrics.parseSynced(tags.lyrics!!) != null -> "Yes — synced"; else -> "Yes" },
+                "Embedded lyrics" to when { tags == null -> "…"; tags.lyrics == null -> if (data.lyrics[id] != null) "No — found online, kept in Cantus" else "No — none in the file"; com.cantus.player.data.Lyrics.parseSynced(tags.lyrics!!) != null -> "Yes — synced"; else -> "Yes" },
             )
-            DetailCard("Metadata", rows) { copy(it) }
+            DetailCard("Song", rows) { copy(it) }
         }
         item {
             val quality = listOfNotNull(song.format.label, tags?.bitsPerSample?.takeIf { it > 0 }?.let { "$it-bit" }, tags?.sampleRate?.takeIf { it > 0 }?.let { "${it / 1000.0} kHz".replace(".0 ", " ") }).joinToString(" • ")
-            DetailCard("File info", listOfNotNull(
+            val modified = remember(song.path) { runCatching { java.io.File(song.path).lastModified() }.getOrDefault(0L) }
+            DetailCard("File", listOfNotNull(
                 "Audio quality" to quality,
-                "Size" to formatSize(song.sizeBytes),
                 tags?.bitrateKbps?.takeIf { it > 0 }?.let { "Bitrate" to "%,d kbps".format(it) },
+                tags?.sampleRate?.takeIf { it > 0 }?.let { "Sample rate" to "%,d Hz".format(it) },
+                tags?.bitsPerSample?.takeIf { it > 0 }?.let { "Bit depth" to "$it-bit" },
                 tags?.channels?.takeIf { it > 0 }?.let { "Channels" to if (it == 1) "Mono" else if (it == 2) "Stereo" else "$it channels" },
+                "Size" to formatSize(song.sizeBytes),
+                "File name" to song.fileName,
+                "Storage" to (if (song.path.startsWith("/storage/emulated/")) "Internal storage" else "SD card / USB") + " • " + song.shortFolder,
+                song.dateAddedSec.takeIf { it > 0 }?.let { "Added" to day.format(java.util.Date(it * 1000)) },
+                modified.takeIf { it > 0 }?.let { "Last modified" to day.format(java.util.Date(it)) },
                 "File" to song.path,
             )) { copy(it) }
         }
-        tags?.lyrics?.let { l -> item { DetailCard("Lyrics", listOf("" to l.take(2000))) { copy(l) } } }
+        // Song info found online: where from, how sure, the ids (for checking), and when.
+        if (info != null) item {
+            DetailCard("Online info", listOfNotNull(
+                "Source" to info.source,
+                "Match" to if (info.manual) "Picked by you" else "${info.score}% (found automatically)",
+                "Recording id" to info.recordingId,
+                info.releaseId?.let { "Release id" to it },
+                "Last updated" to dayTime.format(java.util.Date(info.checkedAt)),
+                "Attribution" to when { info.source.contains("iTunes", true) -> "Apple iTunes Search (India store)"; else -> "MusicBrainz (CC0) • covers: Cover Art Archive" },
+            )) { copy(it) }
+        }
+        // Your listening (counted only outside Incognito; history is kept as before).
+        item {
+            val plays = remember(data.history, id) { data.history.filter { it.songId == id } }
+            DetailCard("Your listening", listOfNotNull(
+                "Plays" to "${data.playCounts[id] ?: 0}",
+                plays.sumOf { it.listenedMs }.takeIf { it > 0 }?.let { "Total listened" to formatDuration(it) },
+                plays.minOfOrNull { it.at }?.let { "First played" to dayTime.format(java.util.Date(it)) },
+                (data.lastPlayed[id] ?: plays.maxOfOrNull { it.at })?.let { "Last played" to dayTime.format(java.util.Date(it)) },
+                "Favourite" to if (id in data.favorites) "Yes" else "No",
+                "Gems" to "${data.gems.count { it.songId == id }}",
+                if (id in data.newSongs) "New" to "Yes — found ${day.format(java.util.Date(data.newSongs[id]!!))}" else null,
+            )) { copy(it) }
+        }
+        // Synced lyrics carry timing tags ([00:12.34], [ti:…]); show just the words here.
+        lyrics?.let { l ->
+            val words = l.lines().map { it.replace(Regex("\\[[^\\]]*]"), "").trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+            item { DetailCard("Lyrics" + if (tags?.lyrics == null) " (found online, kept in Cantus)" else "", listOf("" to words.take(4000))) { copy(words) } }
+        }
     }
+    if (editing) EditSongDialog(vm, song, data.songEdits[id]) { editing = false }
+}
+
+@Composable
+private fun InfoAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    androidx.compose.material3.AssistChip(onClick = onClick, label = { Text(label) }, leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) })
+}
+
+/**
+ * Edit song info (title, artist, album, year, track). Kept in Cantus only: the music file and its tags are never
+ * changed, and "Use the file's info" removes your edits.
+ */
+@Composable
+private fun EditSongDialog(vm: MainViewModel, song: com.cantus.player.data.Song, current: com.cantus.player.data.SongEdit?, close: () -> Unit) {
+    // The values from the file, before any edit, are what "unchanged" means.
+    val base = vm.originalSong(song.id) ?: song
+    var title by remember { mutableStateOf(song.title) }
+    var artist by remember { mutableStateOf(song.artist) }
+    var album by remember { mutableStateOf(song.album.orEmpty()) }
+    var year by remember { mutableStateOf(song.year.takeIf { it > 0 }?.toString().orEmpty()) }
+    var track by remember { mutableStateOf(song.track.takeIf { it > 0 }?.toString().orEmpty()) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Edit song info") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(title, { title = it }, label = { Text("Title") }, singleLine = true)
+                OutlinedTextField(artist, { artist = it }, label = { Text("Artist") }, singleLine = true)
+                OutlinedTextField(album, { album = it }, label = { Text("Album / movie") }, singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(year, { year = it.filter(Char::isDigit).take(4) }, label = { Text("Year") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(track, { track = it.filter(Char::isDigit).take(3) }, label = { Text("Track") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Text("Saved in Cantus only. Your music file is not changed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            Button(enabled = title.isNotBlank() && artist.isNotBlank(), onClick = {
+                val y = year.toIntOrNull() ?: 0; val n = track.toIntOrNull() ?: 0
+                vm.setSongEdit(song.id, com.cantus.player.data.SongEdit(
+                    title = title.trim().takeIf { it != base.title }, artist = artist.trim().takeIf { it != base.artist },
+                    album = album.trim().ifBlank { null }.takeIf { it != base.album }, year = y.takeIf { it != base.year }, track = n.takeIf { it != base.track },
+                )); close()
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                if (current != null) TextButton(onClick = { vm.setSongEdit(song.id, null); close() }) { Text("Use the file's info") }
+                TextButton(onClick = close) { Text("Cancel") }
+            }
+        },
+    )
 }
 
 @Composable

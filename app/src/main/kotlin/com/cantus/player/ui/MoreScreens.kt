@@ -3,6 +3,7 @@
 package com.cantus.player.ui
 
 import com.cantus.player.data.songCount
+import com.cantus.player.data.PlayerVisual
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +28,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.BarChart
@@ -555,18 +559,44 @@ fun AppearanceScreen(vm: MainViewModel, nav: AppNav) {
                 SwitchRow(Icons.Filled.FilterList, "Show format badges", "FLAC, MP3 … on song rows", s.showBadges) { on -> vm.settings { it.copy(showBadges = on) } }
             }
         }
-        // Now Playing look: how the full player shows the song's picture (the pictures themselves never change).
-        item { SectionLabel("Now Playing look") }
+        // 05.03 · Full player: ONE picture at a time — the song's artwork, its own background picture, or neither.
+        // A single choice (not two separate switches), so artwork and background can never both show.
+        item { SectionLabel("Full player") }
         item {
-            val looks = listOf("Classic" to "Picture in a card", "Immersive" to "Picture fills the screen", "Blurred" to "Soft blurred picture", "Gradient" to "Colours from the picture", "Custom" to "Your own background", "Plain" to "Theme colour")
             SettingsCard {
-            androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                looks.forEach { (k, sub) ->
-                    FilterChip(s.playerLook == k, { vm.settings { it.copy(playerLook = k) } }, label = { Column(Modifier.padding(vertical = 6.dp)) { Text(k); Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } })
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
+                    PlayerVisual.entries.forEachIndexed { i, v ->
+                        SegmentedButton(s.playerVisual == v, { vm.settings { it.copy(playerVisual = v) } }, SegmentedButtonDefaults.itemShape(i, PlayerVisual.entries.size)) {
+                            Text(when (v) { PlayerVisual.ARTWORK -> "Artwork"; PlayerVisual.BACKGROUND -> "Background"; PlayerVisual.MINIMAL -> "Minimal" }, maxLines = 1)
+                        }
+                    }
                 }
-            }
-            Text("Each song can have its own background: in Now Playing tap ⋮ → Change background. Songs without one use the look chosen here.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                // The two switches follow the same single choice: turning one on turns the other off; both off = Minimal.
+                SwitchRow(Icons.Filled.Image, "Show song artwork", "The song's picture, large", s.playerVisual == PlayerVisual.ARTWORK) { on ->
+                    vm.settings { it.copy(playerVisual = if (on) PlayerVisual.ARTWORK else PlayerVisual.MINIMAL) } }
+                SwitchRow(Icons.Filled.Wallpaper, "Show custom background image", "The song's own background, full screen (songs without one show their artwork)", s.playerVisual == PlayerVisual.BACKGROUND) { on ->
+                    vm.settings { it.copy(playerVisual = if (on) PlayerVisual.BACKGROUND else PlayerVisual.MINIMAL) } }
+                if (s.playerVisual == PlayerVisual.BACKGROUND) Column(Modifier.padding(horizontal = 16.dp)) {
+                    Text("Background dim  ${(s.playerBgDim * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium)
+                    Slider(s.playerBgDim, { v -> vm.settings { it.copy(playerBgDim = v) } }, valueRange = 0.1f..0.85f)
+                    Text("Background blur  " + listOf("None", "Light", "Medium", "Strong")[s.playerBgBlur.coerceIn(0, 3)], style = MaterialTheme.typography.bodyMedium)
+                    Slider(s.playerBgBlur.toFloat(), { v -> vm.settings { it.copy(playerBgBlur = v.toInt()) } }, valueRange = 0f..3f, steps = 2)
+                }
+                if (s.playerVisual == PlayerVisual.ARTWORK) {
+                    Text("Artwork style", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
+                    val looks = listOf("Classic" to "Picture in a card", "Immersive" to "Picture fills the screen", "Blurred" to "Soft blurred picture", "Gradient" to "Colours from the picture")
+                    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        looks.forEach { (k, sub) ->
+                            FilterChip(s.playerLook == k, { vm.settings { it.copy(playerLook = k) } }, label = { Column(Modifier.padding(vertical = 6.dp)) { Text(k); Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } })
+                        }
+                    }
+                }
+                val custom = data.songVisual.size
+                Text("This is the default. Each song can have its own: in Now Playing tap ⋮ → Player look." + if (custom > 0) " ${songCount(custom)} have their own now." else "",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                androidx.compose.material3.TextButton(onClick = {
+                    vm.settings { it.copy(playerVisual = PlayerVisual.ARTWORK, playerLook = "Classic", playerBgDim = 0.45f, playerBgBlur = 0) }
+                }, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)) { Text("Restore default appearance") }
             }
         }
         // Pictures behind song lists (artist, album and playlist pages). Each page can have its own (page ⋮ → Page background).
@@ -700,18 +730,45 @@ fun MusicFoldersScreen(vm: MainViewModel, nav: AppNav) {
 
 /** 5.17 · About Cantus. */
 @Composable
-fun AboutScreen(nav: AppNav) {
+fun AboutScreen(vm: MainViewModel, nav: AppNav) {
     val context = LocalContext.current
+    val data by vm.data.collectAsStateWithLifecycle()
+    val up by vm.update.collectAsStateWithLifecycle()
     SubPage("About Cantus", onBack = { nav.back() }) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 AppIcon(88)
                 Text("Cantus", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
-                Text("Version ${appVersion(context)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Version ${com.cantus.player.data.AppUpdates.installedName(context)} • build ${com.cantus.player.data.AppUpdates.installedCode(context)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        // 05.12 · Updates: new versions come from GitHub Releases (a public page; no account, nothing about you is sent).
+        item { SectionLabel("Updates") }
+        item {
+            SettingsCard {
+                val last = com.cantus.player.data.AppUpdates.lastCheckAt(context)
+                val sub = when {
+                    up.checking -> "Checking…"
+                    up.release != null -> "Version ${up.release!!.versionName} is available"
+                    last > 0 -> (up.message ?: "Up to date") + " • checked " + java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(last))
+                    else -> "Not checked yet"
+                }
+                SettingsRow(Icons.Filled.SystemUpdate, if (up.release != null) "Update available" else "Check for updates", sub) {
+                    if (up.release != null) vm.showUpdate() else vm.checkForUpdates(manual = true)
+                }
+                up.release?.let { r ->
+                    Text("What's new in ${r.versionName}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                    Text(r.notes.ifBlank { "No notes for this version." }.take(1200), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                }
+                SwitchRow(Icons.Filled.Autorenew, "Check automatically", "When Cantus opens, at most twice a day", data.settings.updateChecks) { on -> vm.settings { it.copy(updateChecks = on) } }
+                SwitchRow(Icons.Filled.Science, "Include preview versions", "Test versions that may not be finished", data.settings.updatePreviews) { on -> vm.settings { it.copy(updatePreviews = on) } }
+                SettingsRow(Icons.Filled.Public, "Cantus on GitHub", com.cantus.player.data.AppUpdates.REPO_URL.removePrefix("https://")) {
+                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(com.cantus.player.data.AppUpdates.REPO_URL + "/releases"))) }
+                }
             }
         }
         item { SectionLabel("Privacy") }
-        item { SettingsCard { SettingsRow(Icons.Filled.Shield, "Private by design", "No accounts and no tracking. Your music never leaves your phone. Only if you turn on Song info or online lyrics, cleaned song names and artists are looked up on MusicBrainz or LRCLIB — and on Apple iTunes, Wikidata or Wikipedia if you switch those on too.", chevron = false) } }
+        item { SettingsCard { SettingsRow(Icons.Filled.Shield, "Private by design", "No accounts and no tracking. Your music never leaves your phone. For song info, covers and lyrics, only cleaned song names, artists, lengths and movie names are looked up (Apple iTunes, MusicBrainz, LRCLIB, Wikidata, Wikipedia, TheAudioDB). Update checks only read Cantus's public release list on GitHub.", chevron = false) } }
         item { SectionLabel("Made with") }
         item {
             SettingsCard {
@@ -753,7 +810,7 @@ fun LicencesScreen(nav: AppNav) {
 fun HelpScreen(nav: AppNav) {
     val faq = listOf(
         "Why are some songs missing?" to "Cantus hides sounds under 30 seconds and songs in hidden or unticked folders. Change this in Settings → Ignore songs shorter than, Library → Hidden folders, and Settings → Music folders. New files may need ⟳ Rescan.",
-        "What if a song's info is wrong?" to "Open the song's details (long-press → Song details) and tap \"Wrong?\". Pick the right recording from MusicBrainz, or choose \"None of these\" to keep the info from the file.",
+        "What if a song's info is wrong?" to "Open the song's info (⋮ next to the song → Song info, or press and hold the title on the full player) and tap \"Wrong?\". Pick the right recording from MusicBrainz, or choose \"None of these\" to keep the info from the file.",
         "What are Gems?" to "A gem is your favourite part of a song. On Now Playing tap 💎, choose a start and end, and save. Play all your gems from Playlists → Gems.",
         "How do I back up my playlists?" to "More → Data & backup → Export backup saves a small file. Keep it somewhere safe; Import backup brings everything back.",
         "Why does Android ask before deleting?" to "Android protects your files: any app must ask you before deleting music. Cantus never deletes anything without that confirmation.",

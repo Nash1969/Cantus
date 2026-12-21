@@ -99,6 +99,27 @@ data class Gem(
     val label: String,
 )
 
+/**
+ * Your own changes to a song's info, kept inside Cantus (cantus.json). The music file and its tags are never
+ * changed; null fields keep what the file says.
+ */
+data class SongEdit(
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val year: Int? = null,
+    val track: Int? = null,
+) {
+    val isEmpty get() = title == null && artist == null && album == null && year == null && track == null
+    fun applyTo(s: Song): Song = s.copy(title = title ?: s.title, artist = artist ?: s.artist, album = album ?: s.album, year = year ?: s.year, track = track ?: s.track)
+}
+
+/** What the full player shows (one at a time, never artwork and a background together). */
+enum class PlayerVisual(val label: String) {
+    ARTWORK("Artwork only"), BACKGROUND("Background only"), MINIMAL("Minimal");
+    companion object { fun of(name: String?): PlayerVisual? = entries.firstOrNull { it.name == name } }
+}
+
 /** One time a song was listened to (used for statistics). */
 data class PlayEvent(val songId: Long, val at: Long, val listenedMs: Long)
 

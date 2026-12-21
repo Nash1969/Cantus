@@ -1,5 +1,9 @@
 package com.cantus.player.ui
 
+import androidx.compose.material.icons.outlined.Circle
+
+import androidx.compose.material.icons.filled.CheckCircle
+
 import com.cantus.player.data.songCount
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -87,6 +91,7 @@ fun AlbumCover(vm: MainViewModel, album: Album, size: androidx.compose.ui.unit.D
 }
 
 /** 3.1 / 3.2 · Discography: Artists | Albums. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DiscographyScreen(vm: MainViewModel, nav: AppNav) {
     val data by vm.data.collectAsStateWithLifecycle()
@@ -136,12 +141,21 @@ fun DiscographyScreen(vm: MainViewModel, nav: AppNav) {
         else if (page == 0 && artists.isEmpty() || page == 1 && albums.isEmpty()) EmptyState(Icons.Filled.FilterList, "Nothing matches this filter", "Tap Reset to see everything again.")
         else if (page == 0) {
             val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            // Long-press artists to select them; the actions use all their songs.
+            val keys = remember(artists) { artists.map { it.key } }
+            val sel = rememberSelection(nav, "disco-artists", SelectKind.ARTISTS, keys, "Artists") { k -> artists.filter { it.key in k }.flatMap { it.songs }.distinctBy { it.id } }
             val first = remember(artists) { DiscoFilters.firstIndex(artists.map { it.name }) }
             Box(Modifier.weight(1f)) {
                 LazyColumn(Modifier.fillMaxSize().padding(end = if (alphabetical && artists.size > 20) 24.dp else 0.dp), state = listState) {
                     items(artists, key = { it.key }) { a ->
-                        Row(Modifier.fillMaxWidth().clickable { nav.open(Route.ArtistPage(a.key)) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            ArtistAvatar(a.name, 52.dp, artistPhoto(vm, a))
+                        val picked = a.key in sel
+                        Row(Modifier.fillMaxWidth().then(if (picked) Modifier.background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)) else Modifier)
+                            .combinedClickable(onLongClick = { sel.toggle(a.key) }) { if (sel.active) sel.toggle(a.key) else nav.open(Route.ArtistPage(a.key)) }
+                            .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box {
+                                ArtistAvatar(a.name, 52.dp, artistPhoto(vm, a))
+                                if (sel.active) SelectTick(picked, Modifier.align(Alignment.Center))
+                            }
                             Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                                 Text(a.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(listOf(a.role, "${songCount(a.songs.size)}").filter { it.isNotBlank() }.joinToString(" • "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -155,10 +169,14 @@ fun DiscographyScreen(vm: MainViewModel, nav: AppNav) {
             }
         } else {
             val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+            val keys = remember(albums) { albums.map { it.key } }
+            val sel = rememberSelection(nav, "disco-albums", SelectKind.ALBUMS, keys, "Albums") { k -> albums.filter { it.key in k }.flatMap { it.songs }.distinctBy { it.id } }
             val first = remember(albums) { DiscoFilters.firstIndex(albums.map { it.title }) }
             Box(Modifier.weight(1f)) {
                 LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize(), state = gridState, contentPadding = PaddingValues(start = 16.dp, top = 16.dp, bottom = 16.dp, end = if (alphabetical && albums.size > 20) 32.dp else 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    items(albums, key = { it.key }) { a -> AlbumTile(vm, a, big = true) { nav.open(Route.AlbumPage(a.key)) } }
+                    items(albums, key = { it.key }) { a ->
+                        AlbumTile(vm, a, big = true, selected = if (sel.active) a.key in sel else null, onLongClick = { sel.toggle(a.key) }) { if (sel.active) sel.toggle(a.key) else nav.open(Route.AlbumPage(a.key)) }
+                    }
                 }
                 if (alphabetical && albums.size > 20) AlphabetIndex(first, albums.getOrNull(gridState.firstVisibleItemIndex)?.let { DiscoFilters.letterOf(it.title) },
                     { i -> scope.launch { gridState.scrollToItem(i) } }, Modifier.align(Alignment.TopEnd).fillMaxHeight(), order, albums.lastIndex)
@@ -166,6 +184,13 @@ fun DiscographyScreen(vm: MainViewModel, nav: AppNav) {
         }
         if (filtering) DiscoFilterSheet(vm, page) { filtering = false }
     }
+}
+
+/** The round tick shown on a picture while selecting. */
+@Composable
+fun SelectTick(on: Boolean, modifier: Modifier = Modifier) {
+    Icon(if (on) Icons.Filled.CheckCircle else Icons.Outlined.Circle, if (on) "Selected" else "Not selected",
+        tint = Color.White, modifier = modifier.size(26.dp).background(if (on) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.3f), CircleShape))
 }
 
 @Composable
@@ -182,10 +207,12 @@ fun ArtistAvatar(name: String, size: androidx.compose.ui.unit.Dp, photo: Any? = 
 }
 
 /** Album cover with "5 of 12 songs" in the corner. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AlbumTile(vm: MainViewModel, a: Album, big: Boolean, onClick: () -> Unit) {
-    Column(Modifier.then(if (big) Modifier else Modifier.width(128.dp)).clickable(onClick = onClick)) {
+fun AlbumTile(vm: MainViewModel, a: Album, big: Boolean, selected: Boolean? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    Column(Modifier.then(if (big) Modifier else Modifier.width(128.dp)).combinedClickable(onLongClick = onLongClick, onClick = onClick)) {
         AlbumCover(vm, a, if (big) 400.dp else 128.dp, Modifier.fillMaxWidth().aspectRatio(1f)) {
+            if (selected != null) SelectTick(selected, Modifier.align(Alignment.TopStart).padding(8.dp))
             Box(Modifier.align(Alignment.BottomStart).padding(8.dp).background(Color.Black.copy(alpha = 0.62f), RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 3.dp)) {
                 // "3 of 6" only when the full track list is verified; otherwise just how many are on the phone.
                 Text(if (a.verified) "${a.songs.size} of ${maxOf(a.totalTracks, a.songs.size)}" + if (big) " songs" else "" else songCount(a.songs.size), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
@@ -212,6 +239,8 @@ fun ArtistPage(vm: MainViewModel, nav: AppNav, key: String) {
     val target = ArtTarget.ForArtist(artist, info?.description, artist.name.takeIf { info?.about != null })
     val bg = rememberPageBg(vm, page)
     val bgModels = pageBackgroundModels(vm, page, bg?.source ?: "off", photo)
+    val selKeys = remember(artist.songs) { artist.songs.map { it.id.toString() } }
+    val sel = rememberSelection(nav, page, SelectKind.SONGS, selKeys, artist.name) { k -> artist.songs.filter { it.id.toString() in k } }
     SubPage(artist.name, onBack = { nav.back() },
         actions = { ArtistCorrectionsMenu(vm, nav, artist, info?.description) { nav.background = ViewerImage(photo, artist.name, target, page) } },
         background = { if (bg != null) PageBackdrop(bgModels, bg) }) {
@@ -237,7 +266,11 @@ fun ArtistPage(vm: MainViewModel, nav: AppNav, key: String) {
         }
         item { SectionHeader("Songs on your phone") }
         artist.songs.forEachIndexed { i, s ->
-            item(key = s.id) { SongRow(s, playing = s.id == player.currentId, showBadge = data.settings.showBadges, onLongClick = { nav.sheet = Sheet.SongOptions(s.id) }) { vm.player.play(artist.songs, i, artist.name) } }
+            item(key = s.id) {
+                val k = s.id.toString()
+                SongRow(s, playing = s.id == player.currentId, showBadge = data.settings.showBadges, selected = if (sel.active) k in sel else null,
+                    onLongClick = { sel.toggle(k) }, onMenu = { nav.sheet = Sheet.SongOptions(s.id) }) { if (sel.active) sel.toggle(k) else vm.player.play(artist.songs, i, artist.name) }
+            }
         }
     }
 }
@@ -271,6 +304,8 @@ fun AlbumPage(vm: MainViewModel, nav: AppNav, key: String) {
     } else album.songs.mapIndexed { i, s -> TrackItem(data.songInfo[s.id]?.trackNumber ?: s.track.takeIf { it > 0 } ?: (i + 1), s.title, s.durationMs, s) }
     val owned = rows.mapNotNull { it.song }
     val total = rows.size
+    val selKeys = remember(owned) { owned.map { it.id.toString() } }
+    val sel = rememberSelection(nav, "album-songs:" + album.key, SelectKind.SONGS, selKeys, album.title) { k -> owned.filter { it.id.toString() in k } }
     val date = release?.date?.let { d -> runCatching { SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(d)!!) }.getOrNull() ?: d } ?: album.year
 
     val artMap = rememberArtwork()
@@ -313,8 +348,9 @@ fun AlbumPage(vm: MainViewModel, nav: AppNav, key: String) {
             item(key = "t$i") {
                 val s = r.song
                 if (s != null) {
-                    SongRow(s, playing = s.id == player.currentId, showBadge = data.settings.showBadges,
-                        leading = { TrackNumber(r.number) }, onLongClick = { nav.sheet = Sheet.SongOptions(s.id) }) { vm.player.play(owned, owned.indexOf(s), album.title) }
+                    val k = s.id.toString()
+                    SongRow(s, playing = s.id == player.currentId, showBadge = data.settings.showBadges, selected = if (sel.active) k in sel else null,
+                        leading = { TrackNumber(r.number) }, onLongClick = { sel.toggle(k) }, onMenu = { nav.sheet = Sheet.SongOptions(s.id) }) { if (sel.active) sel.toggle(k) else vm.player.play(owned, owned.indexOf(s), album.title) }
                 } else {
                     Row(Modifier.fillMaxWidth().alpha(0.42f).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TrackNumber(r.number); Spacer(Modifier.width(12.dp))

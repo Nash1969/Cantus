@@ -75,7 +75,7 @@ class FramingTest {
     }
 
     @Test fun resumeQueueWindowKeepsCurrentSong() {
-        val ids = (1L..2000L).toList()
+        val ids = (1L..5000L).toList()
         val (q, i) = ResumeStore.window(ids, 1500)
         assertEquals(ResumeStore.MAX_QUEUE, q.size)
         assertEquals(1501L, q[i]) // index 1500 = song 1501
