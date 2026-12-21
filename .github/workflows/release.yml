@@ -1,0 +1,105 @@
+# Publishes a Cantus update on GitHub Releases. Installed copies of Cantus find it (More → About Cantus, and a quiet
+# check when the app opens) and offer to install it.
+#
+# How to release: update docs/release-notes/vX.Y.Z.md (optional), then push a tag:
+#     git tag v1.1.0 && git push origin v1.1.0
+# A tag with a dash (v1.1.0-beta) is published as a preview: only phones with "Include preview versions" see it.
+#
+# Nothing is published unless: the tag is a version, its versionCode is higher than the newest published release,
+# the unit tests pass, and the APK is signed with the Cantus key (secrets below). Ordinary pushes never publish.
+#
+# Secrets (Settings → Secrets and variables → Actions), never committed:
+#   CANTUS_KEYSTORE_BASE64   the keystore file, base64-encoded
+#   CANTUS_KEYSTORE_PASSWORD, CANTUS_KEY_ALIAS, CANTUS_KEY_PASSWORD
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from the tag
+        id: v
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if ! [[ "$TAG" =~ ^v([0-9]{1,3})\.([0-9]{1,2})\.([0-9]{1,2})(-.+)?$ ]]; then echo "Tag $TAG is not vX.Y.Z"; exit 1; fi
+          CODE=$(( ${BASH_REMATCH[1]} * 10000 + ${BASH_REMATCH[2]} * 100 + ${BASH_REMATCH[3]} ))
+          NAME="${TAG#v}"
+          PRE=false; [ -n "${BASH_REMATCH[4]}" ] && PRE=true
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"; echo "name=$NAME" >> "$GITHUB_OUTPUT"; echo "pre=$PRE" >> "$GITHUB_OUTPUT"
+          echo "Release $NAME, versionCode $CODE, preview $PRE"
+
+      - name: The version must be newer than every published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODE: ${{ steps.v.outputs.code }}
+        run: |
+          gh release list --limit 50 --json tagName --jq '.[].tagName' > tags.txt || true
+          while read -r t; do
+            if [[ "$t" =~ ^v([0-9]{1,3})\.([0-9]{1,2})\.([0-9]{1,2}) ]]; then
+              old=$(( ${BASH_REMATCH[1]} * 10000 + ${BASH_REMATCH[2]} * 100 + ${BASH_REMATCH[3]} ))
+              if [ "$t" != "$GITHUB_REF_NAME" ] && [ "$old" -ge "$CODE" ]; then echo "versionCode $CODE is not higher than $t ($old)"; exit 1; fi
+            fi
+          done < tags.txt
+
+      - name: Signing key (from secrets; the build stops without it)
+        env:
+          KS: ${{ secrets.CANTUS_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KS" ]; then echo "CANTUS_KEYSTORE_BASE64 is not set: refusing to publish an unsigned update"; exit 1; fi
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/cantus.keystore"
+          echo "CANTUS_KEYSTORE=$RUNNER_TEMP/cantus.keystore" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test and build the signed APK
+        env:
+          CANTUS_VERSION_CODE: ${{ steps.v.outputs.code }}
+          CANTUS_VERSION_NAME: ${{ steps.v.outputs.name }}
+          CANTUS_KEYSTORE_PASSWORD: ${{ secrets.CANTUS_KEYSTORE_PASSWORD }}
+          CANTUS_KEY_ALIAS: ${{ secrets.CANTUS_KEY_ALIAS }}
+          CANTUS_KEY_PASSWORD: ${{ secrets.CANTUS_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease
+
+      - name: Check the APK is signed, then checksum and update.json
+        id: apk
+        env:
+          CODE: ${{ steps.v.outputs.code }}
+          NAME: ${{ steps.v.outputs.name }}
+        run: |
+          APK="Cantus-v${NAME}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "$APK"
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          SIZE=$(stat -c%s "$APK")
+          echo "$SHA  $APK" > "$APK.sha256"
+          printf '{"versionCode":%s,"versionName":"%s","apk":"%s","sha256":"%s","size":%s,"minSdk":26}\n' "$CODE" "$NAME" "$APK" "$SHA" "$SIZE" > update.json
+          echo "apk=$APK" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.v.outputs.name }}
+          PRE: ${{ steps.v.outputs.pre }}
+          APK: ${{ steps.apk.outputs.apk }}
+        run: |
+          NOTES="docs/release-notes/v${NAME}.md"
+          [ -f "$NOTES" ] || { echo "Cantus ${NAME}" > notes.md; NOTES=notes.md; }
+          FLAGS=""; [ "$PRE" = "true" ] && FLAGS="--prerelease"
+          gh release create "$GITHUB_REF_NAME" "$APK" "$APK.sha256" update.json --title "Cantus ${NAME}" --notes-file "$NOTES" $FLAGS

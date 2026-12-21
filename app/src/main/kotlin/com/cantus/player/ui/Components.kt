@@ -1,5 +1,13 @@
 package com.cantus.player.ui
 
+import androidx.compose.ui.semantics.stateDescription
+
+import androidx.compose.material.icons.filled.MoreVert
+
+import androidx.compose.material.icons.outlined.Circle
+
+import androidx.compose.material.icons.filled.CheckCircle
+
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.systemBars
 import android.net.Uri
@@ -222,14 +230,29 @@ fun SongRow(
     artOverlay: @Composable BoxScope.() -> Unit = {},
     trailing: (@Composable RowScope.() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    /** null = not selecting; true / false = selecting, and whether this row is ticked. */
+    selected: Boolean? = null,
+    /** Shows the New badge (a song Cantus found recently that you haven't played yet). */
+    isNew: Boolean = false,
+    /** ⋮ at the end of the row: Song options (long-press selects instead). */
+    onMenu: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Row(
-        modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier.fillMaxWidth()
+            .then(if (selected == true) Modifier.background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)) else Modifier)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .semantics { if (selected != null) stateDescription = if (selected) "Selected" else "Not selected" }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leading != null) { leading(); Spacer(Modifier.width(12.dp)) }
-        SongArt(song, 48.dp, overlay = artOverlay)
+        SongArt(song, 48.dp, overlay = {
+            artOverlay()
+            if (selected != null) Box(Modifier.matchParentSize().background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                Icon(if (selected) Icons.Filled.CheckCircle else Icons.Outlined.Circle, null, tint = Color.White, modifier = Modifier.size(24.dp))
+            }
+        })
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             val primary = MaterialTheme.colorScheme.primary
@@ -240,18 +263,37 @@ fun SongRow(
                     if (i >= 0) addStyle(androidx.compose.ui.text.SpanStyle(color = primary, fontWeight = FontWeight.SemiBold), i, i + highlight!!.length)
                 }
             }
-            Text(
-                name, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                fontWeight = if (playing) FontWeight.SemiBold else FontWeight.Normal,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    fontWeight = if (playing) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isNew) { Spacer(Modifier.width(6.dp)); NewBadge() }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (showBadge) { FormatBadge(song.format); Spacer(Modifier.width(6.dp)) }
                 Text(subtitle ?: song.infoLine(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (trailing != null) Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
+        if (onMenu != null && selected == null) IconButton(onClick = onMenu, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Filled.MoreVert, "Song options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/**
+ * "NEW" next to a song Cantus found recently (Figma 01.15): accent pill, Roboto Bold 10, 5 × 1 padding, 4 dp corners.
+ * Uses the theme's primary colours, so it reads in light and dark.
+ */
+@Composable
+fun NewBadge() {
+    Box(Modifier.clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.primary).padding(horizontal = 5.dp, vertical = 1.dp)
+        .semantics { contentDescription = "New song" }) {
+        Text("NEW", color = MaterialTheme.colorScheme.onPrimary, fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
     }
 }
 

@@ -94,6 +94,9 @@ class PlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // A gem preview belongs to one song: moving to another song ends it (its stop mark must not
+                // pause the next song).
+                if (previewMsg != null && player.currentMediaItemIndex != previewItem) stopPreview(pause = false)
                 finishPlay()
                 currentId = mediaItem?.mediaId?.substringBefore('#')?.toLongOrNull()
                 listenedMs = 0; counted = false
@@ -266,7 +269,8 @@ class PlaybackService : MediaSessionService() {
             if (!counted && currentId != null && dur > 0 && listenedMs >= minOf(30_000L, dur / 2)) {
                 counted = true
                 if (!s.incognito) currentId?.let { id ->
-                    store.update { d -> d.copy(playCounts = d.playCounts + (id to (d.playCounts[id] ?: 0) + 1), lastPlayed = d.lastPlayed + (id to System.currentTimeMillis())) }
+                    // Played: counts it, and the song is no longer "New".
+                    store.update { d -> d.copy(playCounts = d.playCounts + (id to (d.playCounts[id] ?: 0) + 1), lastPlayed = d.lastPlayed + (id to System.currentTimeMillis()), newSongs = d.newSongs - id) }
                 }
             }
         }
@@ -280,6 +284,10 @@ class PlaybackService : MediaSessionService() {
         player.volume = gainVolume * fade
     }
 
+    /** "Playing from" for the current song: its own label (All songs, after Recently Added) or the queue's name. */
+    private fun currentFrom(): String = player.currentMediaItem?.mediaMetadata?.extras?.getString(QueueCommands.EXTRA_FROM)
+        ?: player.playlistMetadata.title?.toString().orEmpty()
+
     private var resumeTicks = 0
     private val resume by lazy { com.cantus.player.data.ResumeStore.get(this) }
 
@@ -292,10 +300,14 @@ class PlaybackService : MediaSessionService() {
         val item = player.currentMediaItem ?: return
         if (item.mediaId.contains('#')) return
         val id = item.mediaId.toLongOrNull() ?: return
-        val ids = (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).mediaId.substringBefore('#').toLongOrNull() }
-        val (queue, index) = com.cantus.player.data.ResumeStore.window(ids, player.currentMediaItemIndex)
+        // Shuffled: save the songs in the order they are going to play, so a restart keeps the same shuffle.
+        val shuffled = player.shuffleModeEnabled
+        val order = if (shuffled) playOrder().takeIf { it.size == player.mediaItemCount } else null
+        val positions = order?.toList() ?: (0 until player.mediaItemCount).toList()
+        val ids = positions.mapNotNull { player.getMediaItemAt(it).mediaId.substringBefore('#').toLongOrNull() }
+        val (queue, index) = com.cantus.player.data.ResumeStore.window(ids, positions.indexOf(player.currentMediaItemIndex).coerceAtLeast(0))
         resume.save(com.cantus.player.data.ResumePoint(id, player.currentPosition.coerceAtLeast(0), player.duration.takeIf { it != C.TIME_UNSET } ?: 0,
-            player.playlistMetadata.title?.toString().orEmpty(), queue, index, System.currentTimeMillis()))
+            currentFrom(), queue, index, System.currentTimeMillis(), shuffled = order != null))
     }
 
     /** Saves how long the last song was listened to (for statistics). */
@@ -310,12 +322,93 @@ class PlaybackService : MediaSessionService() {
         handler.removeCallbacks(sleepNow)
         sleepEndOfSong = endOfSong
         if (!keepEndPause) player.pauseAtEndOfMediaItems = endOfSong
-        val endAt = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0L
+        sleepEndAt = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0L
         if (minutes > 0) handler.postDelayed(sleepNow, minutes * 60_000L)
+        pushExtras()
+    }
+
+    private var sleepEndAt = 0L
+
+    /** What the screens see besides the player itself: the sleep timer and the gem preview. */
+    private fun pushExtras() {
         session?.setSessionExtras(Bundle().apply {
-            putLong(SleepTimer.EXTRA_END_AT_MS, endAt)
-            putBoolean(SleepTimer.EXTRA_END_OF_SONG, endOfSong)
+            putLong(SleepTimer.EXTRA_END_AT_MS, sleepEndAt)
+            putBoolean(SleepTimer.EXTRA_END_OF_SONG, sleepEndOfSong)
+            putBoolean(QueueCommands.EXTRA_PREVIEWING, previewMsg != null)
         })
+    }
+
+    // ---------------- Shuffle ----------------
+
+    /** The last order made for a list of this many songs, so pressing Shuffle again never gives the same one. */
+    private var lastOrder: IntArray? = null
+
+    /** Where the "continue with All songs" part starts (songs marked by the controller), or the end. */
+    private fun continuationStart(): Int {
+        for (i in 0 until player.mediaItemCount) if (player.getMediaItemAt(i).mediaMetadata.extras?.getBoolean(QueueCommands.EXTRA_CONTINUATION) == true) return i
+        return player.mediaItemCount
+    }
+
+    /** Explicit Shuffle: a fresh random order that starts with the playing song (so no song is skipped). */
+    private fun newShuffleOrder() {
+        val n = player.mediaItemCount
+        if (n == 0) return
+        val order = ShuffleOrders.fresh(n, player.currentMediaItemIndex, continuationStart(), lastOrder?.takeIf { it.size == n })
+        lastOrder = order
+        player.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(order, System.nanoTime()))
+    }
+
+    /** Restoring a saved shuffled queue: the list is already in play order, so the shuffle order is the list order. */
+    private fun keepListOrder() {
+        val n = player.mediaItemCount
+        player.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(IntArray(n) { it }, System.nanoTime()))
+    }
+
+    /** The order the player will play the songs in right now (shuffle order when shuffle is on). */
+    private fun playOrder(): IntArray {
+        val tl = player.currentTimeline
+        if (tl.isEmpty) return IntArray(0)
+        val out = ArrayList<Int>(tl.windowCount)
+        var i = tl.getFirstWindowIndex(true)
+        while (i != C.INDEX_UNSET && out.size < tl.windowCount) { out += i; i = tl.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, true) }
+        return out.toIntArray()
+    }
+
+    /** "Play next" / "Add to queue" while shuffled: the new songs go right after this one, or at the end. */
+    private fun placeAdded(from: Int, count: Int, next: Boolean) {
+        if (!player.shuffleModeEnabled || count <= 0) return
+        val order = playOrder()
+        if (order.size != player.mediaItemCount) return
+        val placed = ShuffleOrders.placeAdded(order, from, count, player.currentMediaItemIndex, next)
+        if (ShuffleOrders.isPermutation(placed)) player.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(placed, System.nanoTime()))
+    }
+
+    // ---------------- Gem preview ----------------
+
+    /** Pauses the song exactly at the end of the part being previewed (fired by the player at that position). */
+    private var previewMsg: androidx.media3.exoplayer.PlayerMessage? = null
+    private var previewItem = -1
+
+    private fun startPreview(startMs: Long, endMs: Long) {
+        previewMsg?.cancel()
+        if (player.mediaItemCount == 0 || endMs <= startMs) return
+        previewItem = player.currentMediaItemIndex
+        player.seekTo(startMs)
+        previewMsg = player.createMessage { _, _ -> previewMsg = null; player.pause(); pushExtras() }
+            .setLooper(Looper.getMainLooper())
+            .setPosition(previewItem, endMs)
+            .setDeleteAfterDelivery(true)
+            .send()
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        player.play()
+        pushExtras()
+    }
+
+    private fun stopPreview(pause: Boolean) {
+        val was = previewMsg != null
+        previewMsg?.cancel(); previewMsg = null
+        if (was && pause) player.pause()
+        pushExtras()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -342,16 +435,23 @@ class PlaybackService : MediaSessionService() {
     private inner class Callback : MediaSession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                .add(SessionCommand(SleepTimer.ACTION, Bundle.EMPTY)).build()
+                .add(SessionCommand(SleepTimer.ACTION, Bundle.EMPTY))
+                .apply { QueueCommands.ALL.forEach { add(SessionCommand(it, Bundle.EMPTY)) } }
+                .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(commands).build()
         }
 
         override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
-            if (customCommand.customAction == SleepTimer.ACTION) {
-                setSleepTimer(args.getInt(SleepTimer.ARG_MINUTES, 0), args.getBoolean(SleepTimer.ARG_END_OF_SONG, false))
-                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            when (customCommand.customAction) {
+                SleepTimer.ACTION -> setSleepTimer(args.getInt(SleepTimer.ARG_MINUTES, 0), args.getBoolean(SleepTimer.ARG_END_OF_SONG, false))
+                QueueCommands.SHUFFLE_NEW -> newShuffleOrder()
+                QueueCommands.SHUFFLE_KEEP -> keepListOrder()
+                QueueCommands.SHUFFLE_PLACE -> placeAdded(args.getInt(QueueCommands.ARG_FROM), args.getInt(QueueCommands.ARG_COUNT), args.getBoolean(QueueCommands.ARG_NEXT))
+                QueueCommands.PREVIEW -> startPreview(args.getLong(QueueCommands.ARG_START), args.getLong(QueueCommands.ARG_END))
+                QueueCommands.PREVIEW_STOP -> stopPreview(pause = args.getBoolean(QueueCommands.ARG_PAUSE, true))
+                else -> return super.onCustomCommand(session, controller, customCommand, args)
             }
-            return super.onCustomCommand(session, controller, customCommand, args)
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
 
         /** Restores each song's file address when the screens hand songs to the player. */
@@ -369,6 +469,27 @@ class PlaybackService : MediaSessionService() {
         private const val TICK_MS = 200L
         val EQ_FREQS = intArrayOf(60, 230, 910, 3600, 14000)
     }
+}
+
+/** Names shared by the service and the controller for the queue (shuffle orders) and the gem preview. */
+object QueueCommands {
+    const val SHUFFLE_NEW = "cantus.SHUFFLE_NEW"
+    const val SHUFFLE_KEEP = "cantus.SHUFFLE_KEEP"
+    const val SHUFFLE_PLACE = "cantus.SHUFFLE_PLACE"
+    const val PREVIEW = "cantus.PREVIEW"
+    const val PREVIEW_STOP = "cantus.PREVIEW_STOP"
+    val ALL = listOf(SHUFFLE_NEW, SHUFFLE_KEEP, SHUFFLE_PLACE, PREVIEW, PREVIEW_STOP)
+    const val ARG_FROM = "from"
+    const val ARG_COUNT = "count"
+    const val ARG_NEXT = "next"
+    const val ARG_START = "start"
+    const val ARG_END = "end"
+    const val ARG_PAUSE = "pause"
+    const val EXTRA_PREVIEWING = "previewing"
+    /** On a song's metadata extras: it belongs to "continue with All songs" (after Recently Added). */
+    const val EXTRA_CONTINUATION = "cont"
+    /** On a song's metadata extras: what "Playing from" says while it plays (overrides the queue's name). */
+    const val EXTRA_FROM = "from"
 }
 
 /** Names shared by the service and the controller for the sleep timer. */

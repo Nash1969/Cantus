@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
@@ -59,7 +60,7 @@ fun SheetAction(icon: ImageVector, label: String, color: Color = Color.Unspecifi
     }
 }
 
-/** 1.10 · Song options (long-press a song). */
+/** 1.10 · Song options (⋮ on a song row; long-press now selects songs). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SongOptionsSheet(vm: MainViewModel, nav: AppNav, id: Long, playlistId: Long?, close: () -> Unit) {
@@ -85,8 +86,9 @@ fun SongOptionsSheet(vm: MainViewModel, nav: AppNav, id: Long, playlistId: Long?
             SheetAction(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (fav) "Remove from favourites" else "Add to favourites") { vm.toggleFavorite(id); close() }
             albumKeyFor(lib, data, song)?.let { key -> SheetAction(Icons.Filled.Album, "Go to album") { close(); nav.open(Route.AlbumPage(key)) } }
             artistKeyFor(lib, song)?.let { key -> SheetAction(Icons.Filled.Person, "Go to artist") { close(); nav.open(Route.ArtistPage(key)) } }
-            SheetAction(Icons.Filled.Info, "Song details") { close(); nav.open(Route.SongDetails(id)) }
+            SheetAction(Icons.Filled.Info, "Song info") { close(); nav.open(Route.SongDetails(id)) }
             SheetAction(Icons.Filled.Image, "Change artwork") { close(); nav.artPicker = ArtTarget.ForSong(song) }
+            if (id in data.newSongs) SheetAction(Icons.Filled.NewReleases, "Mark as seen (not new)") { vm.markSeen(listOf(id)); close() }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             SheetAction(Icons.Filled.Delete, "Delete from device", MaterialTheme.colorScheme.error) { nav.sheet = Sheet.DeleteSongs(listOf(id)) }
         }
@@ -130,17 +132,23 @@ private fun PlaylistChoice(icon: ImageVector, name: String, sub: String, checked
     }
 }
 
-/** 1.12 · Delete song(s) from the phone. Android asks once more after this. */
+/**
+ * 1.14 · Delete song(s) from the phone, for good. On Android 11 and newer, Android's own box is the only question,
+ * so Cantus doesn't ask first; on older Android, Cantus asks (Android has no box of its own there).
+ */
 @Composable
 fun DeleteSongsDialog(vm: MainViewModel, ids: List<Long>, close: () -> Unit) {
     val lib by vm.library.collectAsStateWithLifecycle()
     val songs = ids.mapNotNull { lib.byId[it] }
     if (songs.isEmpty()) return close()
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+        androidx.compose.runtime.LaunchedEffect(Unit) { vm.requestDelete(songs); close() }
+        return
+    }
     val title = if (songs.size == 1) "Delete \"${songs[0].title}\"?" else "Delete ${songCount(songs.size)}?"
     ConfirmDialog(
         Icons.Filled.Delete, title,
-        "${formatSize(songs.sumOf { it.sizeBytes })} will be removed from your phone. This can't be undone. Android will ask you to confirm.",
+        "${formatSize(songs.sumOf { it.sizeBytes })} will be deleted from your phone for good. This can't be undone. Playlists only lose the song; your play history stays.",
         "Delete", danger = true, onDismiss = close,
     ) { vm.requestDelete(songs); close() }
 }
-

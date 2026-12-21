@@ -122,6 +122,8 @@ fun FolderPage(vm: MainViewModel, nav: AppNav, path: String) {
     var delete by remember { mutableStateOf(false) }
     val songs = folder.songs
     val crumbs = shortPath(path).trim('/').split('/').dropLast(1)
+    val selKeys = remember(songs) { songs.map { it.id.toString() } }
+    val sel = rememberSelection(nav, "folder:$path", SelectKind.SONGS, selKeys, folder.name) { k -> songs.filter { it.id.toString() in k } }
     SubPage(folder.name, onBack = { nav.back() }, actions = {
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
@@ -147,7 +149,11 @@ fun FolderPage(vm: MainViewModel, nav: AppNav, path: String) {
         }
         item { FormatBreakdown(folder) }
         songs.forEachIndexed { i, s ->
-            item(key = s.id) { SongRow(s, playing = s.id == player.currentId, showBadge = data.settings.showBadges, onLongClick = { nav.sheet = Sheet.SongOptions(s.id) }) { vm.player.play(songs, i, folder.name) } }
+            item(key = s.id) {
+                val k = s.id.toString()
+                SongRow(s, playing = s.id == player.currentId, showBadge = data.settings.showBadges, selected = if (sel.active) k in sel else null,
+                    onLongClick = { sel.toggle(k) }, onMenu = { nav.sheet = Sheet.SongOptions(s.id) }) { if (sel.active) sel.toggle(k) else vm.player.play(songs, i, folder.name) }
+            }
         }
     }
     if (delete) ConfirmDialog(

@@ -1,5 +1,13 @@
 package com.cantus.player.ui
 
+import androidx.compose.material.icons.filled.Shuffle
+
+import androidx.compose.material.icons.filled.MoreVert
+
+import androidx.compose.material.icons.outlined.Circle
+
+import androidx.compose.material.icons.filled.CheckCircle
+
 import com.cantus.player.data.songCount
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -126,6 +134,8 @@ fun HomeScreen(vm: MainViewModel, nav: AppNav) {
             if (newSongs > 0 && scan == null) {
                 Pill("+$newSongs new"); Spacer(Modifier.width(8.dp))
             }
+            // Shuffle all: a fresh random order every time (never the same as last time).
+            if (songs.size > 1) { IconButton(onClick = { vm.player.play(songs, 0, "All songs", shuffle = true) }) { Icon(Icons.Filled.Shuffle, "Shuffle all songs") } }
             FilledTonalButton(onClick = { nav.sheet = Sheet.SortFilter }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                 Icon(Icons.Filled.FilterList, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Filter")
             }
@@ -146,6 +156,11 @@ fun HomeScreen(vm: MainViewModel, nav: AppNav) {
 @Composable
 private fun SongList(vm: MainViewModel, nav: AppNav, songs: List<com.cantus.player.data.Song>, currentId: Long?, showIndex: Boolean, badges: Boolean, from: String) {
     val listState = rememberLazyListState()
+    // New songs (badge until played, marked as seen, or 7 days old).
+    val newMap by remember { vm.data.map { it.newSongs }.distinctUntilChanged() }.collectAsStateWithLifecycle(emptyMap())
+    val newIds = remember(newMap) { com.cantus.player.data.NewSongs.current(newMap, System.currentTimeMillis()) }
+    val keys = remember(songs) { songs.map { it.id.toString() } }
+    val sel = rememberSelection(nav, "home-songs", SelectKind.SONGS, keys, from) { k -> songs.filter { it.id.toString() in k } }
     val scope = rememberCoroutineScope()
     // When the Last Played card first appears and you are at the top, show it (a list keeps its first row in place).
     val hasCard by vm.lastPlayed.collectAsStateWithLifecycle()
@@ -161,8 +176,11 @@ private fun SongList(vm: MainViewModel, nav: AppNav, songs: List<com.cantus.play
                 // 1.2 · Last Played: just above the first song (scrolls away with the list).
                 item(key = "last-played", contentType = "last-played") { LastPlayedCard(vm, nav) }
                 itemsIndexed(songs, key = { _, s -> s.id }, contentType = { _, _ -> "song" }) { i, song ->
-                    SongRow(song, playing = song.id == currentId, showBadge = badges, onLongClick = { nav.sheet = Sheet.SongOptions(song.id) }) {
-                        vm.player.play(songs, i, from)
+                    val key = keys[i]
+                    SongRow(song, playing = song.id == currentId, showBadge = badges, isNew = song.id in newIds,
+                        selected = if (sel.active) key in sel else null,
+                        onLongClick = { sel.toggle(key) }, onMenu = { nav.sheet = Sheet.SongOptions(song.id) }) {
+                        if (sel.active) sel.toggle(key) else vm.player.play(songs, i, from)
                     }
                 }
             }
@@ -224,12 +242,18 @@ private fun <T> rememberUpdatedStateFn(f: (T) -> Unit) = androidx.compose.runtim
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SongGrid(vm: MainViewModel, nav: AppNav, songs: List<com.cantus.player.data.Song>, currentId: Long?) {
+    val keys = remember(songs) { songs.map { it.id.toString() } }
+    val sel = rememberSelection(nav, "home-songs", SelectKind.SONGS, keys, "All songs") { k -> songs.filter { it.id.toString() in k } }
     LazyVerticalGrid(GridCells.Fixed(2), contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(key = "last-played", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) { LastPlayedCard(vm, nav, inGrid = true) }
         itemsIndexed(songs, key = { _, s -> s.id }) { i, song ->
-            Column(Modifier.combinedClickable(onLongClick = { nav.sheet = Sheet.SongOptions(song.id) }) { vm.player.play(songs, i, "All songs") }) {
+            val key = keys[i]
+            Column(Modifier.combinedClickable(onLongClick = { sel.toggle(key) }) { if (sel.active) sel.toggle(key) else vm.player.play(songs, i, "All songs") }) {
                 Box {
                     SongArt(song, 400.dp, Modifier.fillMaxWidth().aspectRatio(1f), corner = 16.dp)
+                    if (sel.active) Icon(if (key in sel) Icons.Filled.CheckCircle else Icons.Outlined.Circle, if (key in sel) "Selected" else "Not selected",
+                        tint = Color.White, modifier = Modifier.align(Alignment.TopStart).padding(8.dp).size(26.dp))
+                    else IconButton(onClick = { nav.sheet = Sheet.SongOptions(song.id) }, modifier = Modifier.align(Alignment.TopEnd)) { Icon(Icons.Filled.MoreVert, "Song options", tint = Color.White) }
                     Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp)) {
                         Text(formatDuration(song.durationMs), color = Color.White, fontSize = 11.sp)
                     }
@@ -290,12 +314,16 @@ fun SearchScreen(vm: MainViewModel, nav: AppNav) {
             }
         }
         if (q.isNotBlank()) Text("${songCount(results.size)} match “${q.trim()}”", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+        val keys = remember(results) { results.map { it.id.toString() } }
+        val sel = rememberSelection(nav, "search", SelectKind.SONGS, keys, "Search") { k -> results.filter { it.id.toString() in k } }
         LazyColumn(Modifier.weight(1f)) {
             itemsIndexed(results, key = { _, s -> s.id }) { i, song ->
+                val key = keys[i]
                 SongRow(song, playing = song.id == player.currentId, showBadge = false, highlight = q.trim(), subtitle = song.artist + (song.album?.let { " • $it" } ?: ""),
                     trailing = { Text(com.cantus.player.data.formatDuration(song.durationMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    onLongClick = { nav.sheet = Sheet.SongOptions(song.id) }) {
-                    vm.player.play(results, i, "Search")
+                    selected = if (sel.active) key in sel else null,
+                    onLongClick = { sel.toggle(key) }, onMenu = { nav.sheet = Sheet.SongOptions(song.id) }) {
+                    if (sel.active) sel.toggle(key) else vm.player.play(results, i, "Search")
                 }
             }
         }

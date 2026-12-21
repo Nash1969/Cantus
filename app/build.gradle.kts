@@ -14,12 +14,28 @@ android {
         applicationId = "com.cantus.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // Releases (GitHub Actions, tag vX.Y.Z) set these: versionCode = X*10000 + Y*100 + Z, so the app can compare
+        // versions as numbers (see data/AppUpdates). Local builds stay 1 / 1.0.0.
+        versionCode = providers.environmentVariable("CANTUS_VERSION_CODE").orNull?.toInt() ?: 1
+        versionName = providers.environmentVariable("CANTUS_VERSION_NAME").orNull ?: "1.0.0"
+    }
+
+    // Release signing comes only from environment variables (GitHub Actions secrets) — never from files in the
+    // repository. Every update must be signed with the same key as the installed app, or Android refuses it.
+    val keystore = providers.environmentVariable("CANTUS_KEYSTORE").orNull
+    signingConfigs {
+        if (keystore != null) create("release") {
+            storeFile = file(keystore)
+            storePassword = providers.environmentVariable("CANTUS_KEYSTORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("CANTUS_KEY_ALIAS").get()
+            keyPassword = providers.environmentVariable("CANTUS_KEY_PASSWORD").get()
+        }
     }
 
     buildTypes {
         release {
+            // Unsigned release builds are never published: the workflow fails without the signing secrets.
+            if (keystore != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
