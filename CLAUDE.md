@@ -80,5 +80,7 @@ Code lives in `app/src/main/kotlin/com/cantus/player/` (the build ignores the ol
 - Figma plugin helpers live in `tools/figma-plugin/helpers.js` (the scratchpad is cleaned): paste them before a one-off script.
 
 ## To do
+- Dec 21 2026 fix round: read `docs/dev/2026-12-21-handoff.md` first (root causes found, open decisions), then the full
+  request in `docs/dev/2026-12-21-fix-spec.md`.
 - MusicBrainz contact for the User-Agent (`MusicBrainz.CONTACT`) — the owner will decide.
 - "Up next in notification" (designed, not built yet).
