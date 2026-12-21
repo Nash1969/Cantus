@@ -223,7 +223,11 @@ fun SongDetailsScreen(vm: MainViewModel, nav: AppNav, id: Long) {
                 if (id in data.newSongs) "New" to "Yes — found ${day.format(java.util.Date(data.newSongs[id]!!))}" else null,
             )) { copy(it) }
         }
-        lyrics?.let { l -> item { DetailCard("Lyrics" + if (tags?.lyrics == null) " (found online, kept in Cantus)" else "", listOf("" to l.take(4000))) { copy(l) } } }
+        // Synced lyrics carry timing tags ([00:12.34], [ti:…]); show just the words here.
+        lyrics?.let { l ->
+            val words = l.lines().map { it.replace(Regex("\\[[^\\]]*]"), "").trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+            item { DetailCard("Lyrics" + if (tags?.lyrics == null) " (found online, kept in Cantus)" else "", listOf("" to words.take(4000))) { copy(words) } }
+        }
     }
     if (editing) EditSongDialog(vm, song, data.songEdits[id]) { editing = false }
 }

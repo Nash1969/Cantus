@@ -104,6 +104,10 @@ class PlaybackService : MediaSessionService() {
                 saveResume()
             }
 
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) pendingQueueWork?.let { pendingQueueWork = null; it() }
+            }
+
             override fun onEvents(player: Player, events: Player.Events) {
                 if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) pushWidget()
                 // Paused, seeked or the queue changed: remember it for Home's Last Played card.
@@ -340,6 +344,10 @@ class PlaybackService : MediaSessionService() {
 
     // ---------------- Shuffle ----------------
 
+    /** Work waiting for the songs that were just handed over to arrive in the player (see onCustomCommand). */
+    private var pendingQueueWork: (() -> Unit)? = null
+    private fun afterNextQueueChange(work: () -> Unit) { pendingQueueWork = work }
+
     /** The last order made for a list of this many songs, so pressing Shuffle again never gives the same one. */
     private var lastOrder: IntArray? = null
 
@@ -444,9 +452,12 @@ class PlaybackService : MediaSessionService() {
         override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
                 SleepTimer.ACTION -> setSleepTimer(args.getInt(SleepTimer.ARG_MINUTES, 0), args.getBoolean(SleepTimer.ARG_END_OF_SONG, false))
-                QueueCommands.SHUFFLE_NEW -> newShuffleOrder()
-                QueueCommands.SHUFFLE_KEEP -> keepListOrder()
-                QueueCommands.SHUFFLE_PLACE -> placeAdded(args.getInt(QueueCommands.ARG_FROM), args.getInt(QueueCommands.ARG_COUNT), args.getBoolean(QueueCommands.ARG_NEXT))
+                // Songs handed over together with these commands reach the player a moment AFTER the command
+                // (they pass through onAddMediaItems first). So "after new songs" commands wait for that change.
+                QueueCommands.SHUFFLE_NEW -> if (args.getBoolean(QueueCommands.ARG_AFTER_ITEMS)) afterNextQueueChange { newShuffleOrder() } else newShuffleOrder()
+                QueueCommands.SHUFFLE_KEEP -> afterNextQueueChange { keepListOrder() }
+                QueueCommands.SHUFFLE_PLACE -> { val from = args.getInt(QueueCommands.ARG_FROM); val n = args.getInt(QueueCommands.ARG_COUNT); val next = args.getBoolean(QueueCommands.ARG_NEXT)
+                    afterNextQueueChange { placeAdded(from, n, next) } }
                 QueueCommands.PREVIEW -> startPreview(args.getLong(QueueCommands.ARG_START), args.getLong(QueueCommands.ARG_END))
                 QueueCommands.PREVIEW_STOP -> stopPreview(pause = args.getBoolean(QueueCommands.ARG_PAUSE, true))
                 else -> return super.onCustomCommand(session, controller, customCommand, args)
@@ -485,6 +496,8 @@ object QueueCommands {
     const val ARG_START = "start"
     const val ARG_END = "end"
     const val ARG_PAUSE = "pause"
+    /** The new shuffle order is for songs being handed over right now: make it once they have arrived. */
+    const val ARG_AFTER_ITEMS = "afterItems"
     const val EXTRA_PREVIEWING = "previewing"
     /** On a song's metadata extras: it belongs to "continue with All songs" (after Recently Added). */
     const val EXTRA_CONTINUATION = "cont"

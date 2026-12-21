@@ -293,11 +293,9 @@ private fun LookControls(purpose: FramePurpose, bg: PageBg, art: Int, onBg: (Pag
         slider("Colour", "${(bg.saturation * 100).toInt()}%", bg.saturation, 0f..1.5f) { onBg(bg.copy(saturation = it)) }
         Row(verticalAlignment = Alignment.CenterVertically) { Text("Black and white", Modifier.weight(1f)); Switch(bg.gray, { onBg(bg.copy(gray = it)) }) }
         if (purpose == FramePurpose.PLAYER_BG) {
-            Text("Song artwork on top", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Large", "Small", "Hidden").forEachIndexed { i, l -> FilterChip(art == i, { onArt(i) }, { Text(l) }) }
-            }
-            Text("Applies to every song with its own background.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+            // Dec 21: the player never puts the artwork on top of a background any more.
+            Text("The player shows this background with no artwork on top (Background only). Choose it per song in Now Playing ⋮ → Player look, or for all songs in More → Appearance → Full player.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 4.dp))
         }
     }
 }
@@ -314,13 +312,8 @@ private fun MockPlayer(title: String, art: Int) {
             }
             Icon(Icons.Filled.MoreVert, null, tint = Color.White)
         }
-        Spacer(Modifier.height(20.dp))
-        Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
-            if (art != 2) Box(Modifier.fillMaxSize(if (art == 1) 0.6f else 1f).clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.MusicNote, null, Modifier.size(96.dp), tint = Color.White.copy(alpha = 0.7f))
-            }
-        }
-        Spacer(Modifier.height(24.dp))
+        // Background only: no artwork square; the name and controls sit at the bottom, as in the real player.
+        Spacer(Modifier.weight(1f))
         Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
         Text("FLAC • 16-bit • 44.1 kHz", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.78f))
         Spacer(Modifier.height(16.dp))

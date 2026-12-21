@@ -321,6 +321,7 @@ fun SearchScreen(vm: MainViewModel, nav: AppNav) {
                 val key = keys[i]
                 SongRow(song, playing = song.id == player.currentId, showBadge = false, highlight = q.trim(), subtitle = song.artist + (song.album?.let { " • $it" } ?: ""),
                     trailing = { Text(com.cantus.player.data.formatDuration(song.durationMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    isNew = song.id in vm.data.value.newSongs,
                     selected = if (sel.active) key in sel else null,
                     onLongClick = { sel.toggle(key) }, onMenu = { nav.sheet = Sheet.SongOptions(song.id) }) {
                     if (sel.active) sel.toggle(key) else vm.player.play(results, i, "Search")

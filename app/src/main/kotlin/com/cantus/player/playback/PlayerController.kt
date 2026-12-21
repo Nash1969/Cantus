@@ -37,6 +37,8 @@ data class PlayerState(
     val durationMs: Long = 0,
     /** Songs still to come, in the order they will play. */
     val upNextIds: List<Long> = emptyList(),
+    /** How many songs are still to come (Up next lists the first 500). */
+    val upNextCount: Int = 0,
     val queueSize: Int = 0,
     val shuffle: Boolean = false,
     val repeat: Repeat = Repeat.OFF,
@@ -109,6 +111,7 @@ class PlayerController(private val context: Context) {
             positionMs = c.currentPosition.coerceAtLeast(0),
             durationMs = c.duration.takeIf { it != C.TIME_UNSET } ?: 0,
             upNextIds = upNext(c),
+            upNextCount = upNextCount(c),
             queueSize = c.mediaItemCount,
             shuffle = c.shuffleModeEnabled,
             repeat = when (c.repeatMode) { Player.REPEAT_MODE_ALL -> Repeat.ALL; Player.REPEAT_MODE_ONE -> Repeat.ONE; else -> Repeat.OFF },
@@ -125,6 +128,15 @@ class PlayerController(private val context: Context) {
     }
 
     private fun command(action: String, args: Bundle = Bundle.EMPTY) { controller?.sendCustomCommand(SessionCommand(action, Bundle.EMPTY), args) }
+
+    private fun upNextCount(c: MediaController): Int {
+        val tl = c.currentTimeline
+        if (tl.isEmpty) return 0
+        var n = 0; var i = c.currentMediaItemIndex
+        val repeat = if (c.repeatMode == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_OFF else c.repeatMode
+        while (n < tl.windowCount - 1) { i = tl.getNextWindowIndex(i, repeat, c.shuffleModeEnabled); if (i == C.INDEX_UNSET || i == c.currentMediaItemIndex) break; n++ }
+        return n
+    }
 
     /** The songs after the current one, in play order (follows shuffle). */
     private fun upNext(c: MediaController): List<Long> {
@@ -193,10 +205,11 @@ class PlayerController(private val context: Context) {
         val withExtra = c.repeatMode == Player.REPEAT_MODE_OFF && extra.isNotEmpty()
         val items = songs.map { item(it) } + (if (withExtra) extra.map { item(it, continuation = thenFrom) } else emptyList())
         val start = if (shuffle && startIndex == 0) songs.indices.random() else startIndex.coerceIn(0, songs.lastIndex)
+        // Told first, done by the service once the new songs have arrived (they arrive a moment after this call).
+        if (shuffle) command(QueueCommands.SHUFFLE_NEW, Bundle().apply { putBoolean(QueueCommands.ARG_AFTER_ITEMS, true) })
         c.setMediaItems(items, start, 0)
         c.playlistMetadata = MediaMetadata.Builder().setTitle(from).build()
         c.shuffleModeEnabled = shuffle
-        if (shuffle) command(QueueCommands.SHUFFLE_NEW)
         c.prepare(); c.play()
     }
 
@@ -220,8 +233,8 @@ class PlayerController(private val context: Context) {
         if (songs.isEmpty()) return
         if (c.mediaItemCount == 0) return play(songs, 0, "Queue")
         val at = c.currentMediaItemIndex + 1
-        c.addMediaItems(at, songs.map { item(it) })
         placeAdded(at, songs.size, next = true)
+        c.addMediaItems(at, songs.map { item(it) })
     }
 
     /** Adds [songs] at the end of the queue (before "continue with All songs", and last when shuffled). */
@@ -232,8 +245,8 @@ class PlayerController(private val context: Context) {
         // Your own additions come before the automatic continuation.
         var at = c.mediaItemCount
         for (i in 0 until c.mediaItemCount) if (c.getMediaItemAt(i).mediaMetadata.extras?.getBoolean(QueueCommands.EXTRA_CONTINUATION) == true) { at = i; break }
-        c.addMediaItems(at, songs.map { item(it) })
         placeAdded(at, songs.size, next = false)
+        c.addMediaItems(at, songs.map { item(it) })
     }
 
     private fun placeAdded(from: Int, count: Int, next: Boolean) {
@@ -252,10 +265,11 @@ class PlayerController(private val context: Context) {
         val kept = p.queue.mapNotNull { library[it] }.ifEmpty { listOf(song) }
         val index = kept.indexOfFirst { it.id == song.id }.takeIf { it >= 0 } ?: 0
         dropPreview(); gemQueue = emptyMap(); continuation = null
+        // A shuffled queue was saved in its play order: shuffle stays on and keeps exactly that order.
+        if (p.shuffled) command(QueueCommands.SHUFFLE_KEEP)
         c.setMediaItems(kept.map { item(it) }, index, if (p.finished) 0 else p.positionMs)
         c.playlistMetadata = MediaMetadata.Builder().setTitle(p.from.ifBlank { "Last played" }).build()
-        // A shuffled queue was saved in its play order: shuffle stays on and keeps exactly that order.
-        if (p.shuffled) { c.shuffleModeEnabled = true; command(QueueCommands.SHUFFLE_KEEP) }
+        if (p.shuffled) c.shuffleModeEnabled = true
         c.prepare()
         if (play) c.play()
         refresh()
@@ -298,7 +312,7 @@ class PlayerController(private val context: Context) {
         } else if (mode == Player.REPEAT_MODE_OFF && marked.isEmpty()) {
             val inQueue = (0 until c.mediaItemCount).mapNotNullTo(HashSet()) { c.getMediaItemAt(it).mediaId.substringBefore('#').toLongOrNull() }
             val back = cont.first.filter { it.id !in inQueue }
-            if (back.isNotEmpty()) { val at = c.mediaItemCount; c.addMediaItems(back.map { item(it, continuation = cont.second) }); placeAdded(at, back.size, next = false) }
+            if (back.isNotEmpty()) { val at = c.mediaItemCount; placeAdded(at, back.size, next = false); c.addMediaItems(back.map { item(it, continuation = cont.second) }) }
         }
     }
 

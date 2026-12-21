@@ -219,8 +219,7 @@ fun NowPlayingScreen(vm: MainViewModel, nav: AppNav) {
         // from the bottom). Lyrics still open in the same place.
         if (!showArt) {
             if (showLyrics) Box(Modifier.fillMaxWidth().weight(1f)) { LyricsView(vm, nav, song, tags) } else Spacer(Modifier.weight(1f))
-        } else
-        Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
+        } else Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
             if (showLyrics) LyricsView(vm, nav, song, tags)
             else {
                 SongArt(song, 400.dp, Modifier.fillMaxSize().alpha(if (look == "Immersive") 0f else 1f)
@@ -516,7 +515,7 @@ fun UpNextSheet(vm: MainViewModel, nav: AppNav, close: () -> Unit) {
                 Text("Now playing", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 24.dp, top = 8.dp))
                 SongRow(current, playing = true, trailing = { Icon(Icons.Filled.GraphicEq, null, tint = MaterialTheme.colorScheme.primary) }) {}
             }
-            Text("Next • ${songCount(next.size)}" + if (player.shuffle) " (shuffled)" else "", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 24.dp, top = 8.dp))
+            Text("Next • ${songCount(player.upNextCount)}" + if (player.shuffle) " (shuffled)" else "", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 24.dp, top = 8.dp))
             LazyColumn(Modifier.height(420.dp)) {
                 itemsIndexed(next, key = { i, s -> "$i-${s.id}" }) { i, s ->
                     val rowHeight = 64.dp

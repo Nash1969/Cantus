@@ -52,7 +52,8 @@ class ResumeStore private constructor(context: Context) {
     fun clear() { _state.value = null; prefs.edit().clear().apply() }
 
     companion object {
-        const val MAX_QUEUE = 500
+        // Enough for a whole library of this size (a few kilobytes), so a restored shuffle keeps every song.
+        const val MAX_QUEUE = 3000
         @Volatile private var instance: ResumeStore? = null
         fun get(context: Context): ResumeStore = instance ?: synchronized(this) { instance ?: ResumeStore(context.applicationContext).also { instance = it } }
 

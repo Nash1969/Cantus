@@ -188,6 +188,7 @@ fun PlaylistPage(vm: MainViewModel, nav: AppNav, r: Route.PlaylistPage) {
     val headerItems = 2 // header + order chips
     val first = remember(shown) { DiscoFilters.firstIndex(shown.map { it.title }) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val newIds = remember(data.newSongs) { com.cantus.player.data.NewSongs.current(data.newSongs, System.currentTimeMillis()) }
     val selKeys = remember(shown) { shown.map { it.id.toString() } }
     val sel = rememberSelection(nav, "playlist:$page", SelectKind.SONGS, selKeys, title, playlistId = user?.id) { k -> shown.filter { it.id.toString() in k } }
     SubPage(title, onBack = { nav.back() }, background = { if (bg != null) PageBackdrop(bgModels, bg) }, listState = listState,
@@ -232,6 +233,7 @@ fun PlaylistPage(vm: MainViewModel, nav: AppNav, r: Route.PlaylistPage) {
                     song, playing = song.id == player.currentId, showBadge = data.settings.showBadges,
                     artOverlay = { if (r.kind == PlaylistKind.MOST || r.kind == PlaylistKind.LEAST) CornerCount(count) },
                     trailing = if (r.kind == PlaylistKind.RECENT) ({ Text(dayLabel(song.dateAddedSec), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant) }) else null,
+                    isNew = song.id in newIds,
                     selected = if (sel.active) song.id.toString() in sel else null,
                     onLongClick = { sel.toggle(song.id.toString()) }, onMenu = { nav.sheet = Sheet.SongOptions(song.id, user?.id) },
                     modifier = if (az && shown.size > 20) Modifier.padding(end = 24.dp) else Modifier,

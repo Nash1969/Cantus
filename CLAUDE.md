@@ -27,9 +27,14 @@ Code lives in `app/src/main/kotlin/com/cantus/player/` (the build ignores the ol
   saved per song/album/artist in ArtRef.framing and per background in PageBg.frame; pictures are never cropped), `ResumeStore`
   (Home → Last Played: last song, position and queue in SharedPreferences "resume", saved by PlaybackService), `Perf` (debug-only
   timing log, `adb logcat -s CantusPerf`), `SongInfoEngine` (find / save song info; used by the worker and Find the right match),
-  `MetadataWorker` (+ `MetadataWork`: queue, states, enqueue), `TheAudioDb` (in OtherSources)
+  `MetadataWorker` (+ `MetadataWork`: queue, states, enqueue), `TheAudioDb` (in OtherSources), `NewSongs` (which songs are new:
+  AppData.knownIds + newSongs; first scan marks nothing; moved files carry over), `GemRange` (gem start/end rules),
+  `AppUpdates` (GitHub Releases check, download, SHA-256 + package + signing-key check, Android installer)
 - `playback/`: `PlaybackService` (background player, sleep timer, equalizer, crossfade,
-  ReplayGain, play counts) and `PlayerController` (MediaController → `PlayerState` flow)
+  ReplayGain, play counts, shuffle orders, gem preview stop mark) and `PlayerController` (MediaController → `PlayerState` flow),
+  `ShuffleOrders` (Fisher–Yates orders, "Play next" placement; pure, unit tested). Controller → service custom commands are in
+  `QueueCommands`. Songs handed to the player arrive a moment AFTER a custom command (they pass onAddMediaItems), so commands about
+  new songs wait for the next playlist change (`afterNextQueueChange`) — sending them right after setMediaItems was the shuffle bug.
 - `ui/`: `CantusApp` (tabs, routes, sheets), one file per tab (`HomeScreen`, `PlaylistsScreen`,
   `DiscographyScreen`, `LibraryScreen`, `MoreScreens`), `NowPlaying`, `SongDetails`,
   `SongSheets`, `Components`, `HealthNavScreens` (Source health, Navigation), `ArtworkPicker` (long-press
@@ -37,12 +42,27 @@ Code lives in `app/src/main/kotlin/com/cantus/player/` (the build ignores the ol
   `StorageScreen` (Library storage card + Storage page), `ImageEditor` (Adjust picture: free drag / pinch / zoom slider under a
   frame shaped like the destination, live Now Playing / page preview, Look tab; `FramedImage` in Components draws framings everywhere), `CorrectionSheets` (merge albums, move songs, same person, separate names, Your corrections
   with Undo — stored in cantus.json albumMoves / artistSame / artistApart / corrections), `LibraryBuilder` (albums: movie identity, compilation rejection, verified track lists;
-  artists: alias merging — pure and unit tested), `MainViewModel`, `theme/`. Navigation is `AppNav` in `CantusApp` (per-tab page stacks; each page
+  artists: alias merging — pure and unit tested), `MainViewModel`, `theme/`, `Selection` (multi-select: `rememberSelection`, bottom `SelectionBar`
+  in place of mini player + tabs, `BulkActionsSheet`; long-press selects, ⋮ on each row opens Song options), `UpdateDialog`. Navigation is `AppNav` in `CantusApp` (per-tab page stacks; each page
   keeps its own saved state; pages opened from Now Playing return to it) — no Jetpack Navigation
 - `sharing/`: `ShareReceiverActivity` (no screen; receives SEND text/plain + image/*, SEND_MULTIPLE image/*, copies, then opens
   `ui/ImportScreen` — Import picture + Choose where it goes). Pinterest's "Share Pin link" sends TEXT, which is why it needs text/plain.
 - `widget/`: home-screen widgets (large 4 × 2, small 2 × 1). `PlaybackService` pushes the song to
   them; their buttons go to `WidgetActionReceiver` → the running service (or open the app).
+
+Saved data stays in cantus.json (no Room). New fields are added with defaults so old files load: `knownIds`, `newSongs`,
+`songVisual` (each song's full-player look), `songEdits` (Edit song info — kept in Cantus, never written to files), and settings
+`playerVisual` (ARTWORK / BACKGROUND / MINIMAL — one picture at a time; old "Custom" look → BACKGROUND, "Plain" → MINIMAL),
+`playerBgDim`, `playerBgBlur`, `updateChecks`, `updatePreviews`.
+
+## Releases and updates
+- Version code = X*10000 + Y*100 + Z from the tag vX.Y.Z (set by `CANTUS_VERSION_CODE` / `CANTUS_VERSION_NAME`; local builds 1 / 1.0.0).
+- `.github/workflows/release.yml` publishes only on a pushed tag v*.*.*, after unit tests, a version newer than every release,
+  and signing with secrets CANTUS_KEYSTORE_BASE64 / CANTUS_KEYSTORE_PASSWORD / CANTUS_KEY_ALIAS / CANTUS_KEY_PASSWORD. It uploads the
+  APK, its .sha256 and update.json. Release notes: docs/release-notes/vX.Y.Z.md. A tag with a dash is a preview.
+- Every update must be signed with the SAME key as the installed app (the v1.0.0-preview on GitHub is debug-signed with this PC's
+  ~/.android/debug.keystore). Never commit a keystore or password.
+- The app checks the public Releases API (no token), at most every 12 h automatically, and never installs silently.
 
 ## Commands
 - Build debug APK: `./gradlew assembleDebug` (Windows: `gradlew.bat assembleDebug`)
@@ -66,7 +86,8 @@ Code lives in `app/src/main/kotlin/com/cantus/player/` (the build ignores the ol
   - Openverse only when you search in the picture search. Pinterest search is NOT integrated (no public search API): "Search on
     Pinterest" opens Pinterest and remembers the target (pendingImport); pictures come back via Share → Cantus (Pin links via
     Pinterest's public oEmbed; https picture links downloaded; web pages never read).
-  - Source health sends one tiny test request per source when opened. Nothing else goes online.
+  - Source health sends one tiny test request per source when opened.
+  - App updates: Cantus's own public GitHub Releases list (and the APK when you tap Update now). Nothing else goes online.
 - All playback goes through `PlaybackService`; the UI only talks to `PlayerController`.
 - Design UI changes in Figma first, then code them. The Figma file is arranged in numbered sections on Page 1
   (01 Home … 11 User Flows, 99 Archive — Starter plan allows only 3 pages); frames are named "NN.MM Area / Screen".
@@ -80,7 +101,7 @@ Code lives in `app/src/main/kotlin/com/cantus/player/` (the build ignores the ol
 - Figma plugin helpers live in `tools/figma-plugin/helpers.js` (the scratchpad is cleaned): paste them before a one-off script.
 
 ## To do
-- Dec 21 2026 fix round: read `docs/dev/2026-12-21-handoff.md` first (root causes found, open decisions), then the full
-  request in `docs/dev/2026-12-21-fix-spec.md`.
+- Dec 21 2026 fix round: done on branch fix/2026-12-21-device-round (report: reports/2026-12-21-device-fix-round.md).
+  Open: the signing key for GitHub releases (owner's choice), physical-phone testing.
 - MusicBrainz contact for the User-Agent (`MusicBrainz.CONTACT`) — the owner will decide.
 - "Up next in notification" (designed, not built yet).
