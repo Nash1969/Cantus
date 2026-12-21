@@ -54,6 +54,17 @@ class ShuffleTest {
         repeat(20) { val o = ShuffleOrders.fresh(3, 0, previous = prev); assertFalse(o.contentEquals(prev)); prev = o }
     }
 
+    @Test fun repeatedRandomDrawStillChangesOrder() {
+        val stuck = object : Random() {
+            override fun nextBits(bitCount: Int): Int = 0
+        }
+        val previous = ShuffleOrders.fresh(3, 0, random = stuck)
+        val next = ShuffleOrders.fresh(3, 0, previous = previous, random = stuck)
+        assertFalse(previous.contentEquals(next))
+        assertEquals(0, next[0])
+        assertTrue(ShuffleOrders.isPermutation(next))
+    }
+
     @Test fun twoSongsStillWork() {
         assertEquals(listOf(1, 0), ShuffleOrders.fresh(2, 1).toList())
         assertEquals(listOf(0), ShuffleOrders.fresh(1, 0).toList())

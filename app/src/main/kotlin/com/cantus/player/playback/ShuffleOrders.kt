@@ -15,7 +15,7 @@ object ShuffleOrders {
      * A new order over [count] songs that starts with [first] (the song that is playing), so every other song comes
      * after it and none is skipped. Songs from [split] on (the "continue with All songs" part after Recently Added)
      * are shuffled separately and always come after the songs before [split].
-     * If the result equals [previous] and another order is possible, it is made again (up to a few times).
+     * If the result equals [previous] and another order is possible, it is made again.
      */
     fun fresh(count: Int, first: Int, split: Int = count, previous: IntArray? = null, random: Random = Random.Default): IntArray {
         if (count <= 0) return IntArray(0)
@@ -25,7 +25,19 @@ object ShuffleOrders {
             val order = build(count, f, s, random)
             if (previous == null || !order.contentEquals(previous) || count - 1 < 2) return order
         }
-        return build(count, f, s, random)
+        val order = build(count, f, s, random)
+        if (previous == null || !order.contentEquals(previous)) return order
+        // A random source can repeat even after several attempts. Swap two songs
+        // within the same section, keeping the playing song first.
+        for (i in 1 until count) {
+            for (j in i + 1 until count) {
+                if ((order[i] < s) == (order[j] < s)) {
+                    val t = order[i]; order[i] = order[j]; order[j] = t
+                    return order
+                }
+            }
+        }
+        return order // Each section has at most one remaining song.
     }
 
     private fun build(count: Int, first: Int, split: Int, random: Random): IntArray {
