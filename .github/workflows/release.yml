@@ -16,6 +16,15 @@ name: Release
 on:
   push:
     tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to release
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
@@ -25,11 +34,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Version from the tag
         id: v
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          TAG="${RELEASE_TAG}"
           if ! [[ "$TAG" =~ ^v([0-9]{1,3})\.([0-9]{1,2})\.([0-9]{1,2})(-.+)?$ ]]; then echo "Tag $TAG is not vX.Y.Z"; exit 1; fi
           CODE=$(( ${BASH_REMATCH[1]} * 10000 + ${BASH_REMATCH[2]} * 100 + ${BASH_REMATCH[3]} ))
           NAME="${TAG#v}"
@@ -46,7 +57,7 @@ jobs:
           while read -r t; do
             if [[ "$t" =~ ^v([0-9]{1,3})\.([0-9]{1,2})\.([0-9]{1,2}) ]]; then
               old=$(( ${BASH_REMATCH[1]} * 10000 + ${BASH_REMATCH[2]} * 100 + ${BASH_REMATCH[3]} ))
-              if [ "$t" != "$GITHUB_REF_NAME" ] && [ "$old" -ge "$CODE" ]; then echo "versionCode $CODE is not higher than $t ($old)"; exit 1; fi
+              if [ "$t" != "$RELEASE_TAG" ] && [ "$old" -ge "$CODE" ]; then echo "versionCode $CODE is not higher than $t ($old)"; exit 1; fi
             fi
           done < tags.txt
 
@@ -62,6 +73,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+
+      # Local Android Studio daemon settings can require a JetBrains JDK.
+      # Use the JDK installed above on the ephemeral CI runner.
+      - name: Use the CI Java installation
+        run: rm -f gradle/gradle-daemon-jvm.properties
 
       - uses: gradle/actions/setup-gradle@v4
 
@@ -102,4 +118,4 @@ jobs:
           NOTES="docs/release-notes/v${NAME}.md"
           [ -f "$NOTES" ] || { echo "Cantus ${NAME}" > notes.md; NOTES=notes.md; }
           FLAGS=""; [ "$PRE" = "true" ] && FLAGS="--prerelease"
-          gh release create "$GITHUB_REF_NAME" "$APK" "$APK.sha256" update.json --title "Cantus ${NAME}" --notes-file "$NOTES" $FLAGS
+          gh release create "$RELEASE_TAG" "$APK" "$APK.sha256" update.json --verify-tag --title "Cantus ${NAME}" --notes-file "$NOTES" $FLAGS
